@@ -1,0 +1,32 @@
+namespace sennctl.bar_tests
+
+test "the bar knows whether the headphones are here" {
+    let head = "Device 80:C3:BA:00:00:01 (public)\n\tName: MOMENTUM 5\n"
+    assert sennctl.bar.presence("$head\tConnected: no\n") == .Some(.Away)
+    assert sennctl.bar.presence("") is .None
+    assert sennctl.bar.presence("Device 80:C3:BA:00:00:01 not available\n") == .Some(.Away)
+    // Only the device's own line counts, not one bearer's.
+    assert sennctl.bar.presence("$head\tConnected: no\n\tBREDR.Connected: yes\n") == .Some(.Away)
+    assert sennctl.bar.presence("$head\tConnected: yes\n") == .Some(.Here { battery: .None })
+    assert sennctl.bar.presence("$head\tConnected: yes\n\tBattery Percentage: 0x3c (60)\n") == .Some(.Here { battery: .Some(60) })
+    assert sennctl.bar.presence("$head\tConnected: yes\n\tBattery Percentage: 0x3c (x)\n") == .Some(.Here { battery: .None })
+}
+
+test "an address reads back as it was written" {
+    let .Some(a) = sennctl.rfcomm.parse_address("0a:1B:ff:00:9C:d2") else { assert false; return }
+    assert a.show() == "0A:1B:FF:00:9C:D2"
+    assert sennctl.rfcomm.parse_address(a.show()) == .Some(a)
+}
+
+test "a reading is shared, and missing files are not a problem" {
+    provide { std.sys.Host } {
+        let file = "/tmp/sennctl-share-test-${std.sys.Clock.now()}.json"
+        assert sennctl.share.get(file) is .None
+        sennctl.share.put(file, sennctl.headset.State { battery: 42 })
+        let .Some(line) = sennctl.share.get(file) else { assert false; return }
+        assert line.contains("42%")
+        std.sys.Fs.remove(file)?
+        sennctl.share.put("", sennctl.headset.State {})
+        assert sennctl.share.get("") is .None
+    }
+}

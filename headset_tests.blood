@@ -1,0 +1,98 @@
+namespace sennctl.headset
+
+test "reads a recorded headset" {
+    provide { sennctl.fake.Headset } {
+        let s = read()?
+        assert s.model == "M5AEBT Black"
+        assert s.firmware == "6.21.5"
+        assert s.battery == 50 && s.charging && s.worn
+        assert s.mode == .Adaptive && s.level == 0 && !s.wind
+        assert s.writable()
+        assert s.on.len() == switches().len() && s.gains.len() == BANDS
+        // The headset says "not locked", the user reads "touch controls on".
+        assert s.on[switch_at("touch") ?? 0] == .Some(true)
+    }
+}
+
+test "changes stick and read back" {
+    provide { sennctl.fake.Headset } {
+        let s = read()?
+        apply(mut s, .SetMode(.Off))?
+        assert s.mode == .Off
+        apply(mut s, .SetLevel(75))?
+        assert s.mode == .Custom && s.level == 75
+        apply(mut s, .SetWind(true))?
+        assert s.wind && s.mode == .Custom
+        apply(mut s, .SetGain { band: 2, gain: -35 })?
+        assert s.gains[2] == -35
+        apply(mut s, .SetGain { band: 2, gain: 900 })?
+        assert s.gains[2] == MAX_GAIN
+        for i in 0..switches().len() {
+            apply(mut s, .SetSwitch { index: i, on: true })?
+            assert s.on[i] == .Some(true)
+            apply(mut s, .SetSwitch { index: i, on: false })?
+            assert s.on[i] == .Some(false)
+        }
+        assert s == read()?
+    }
+}
+
+priv fn refused(mut s: State, c: Change) -> Option<sennctl.link.Error> needs { sennctl.link.Link } {
+    try { apply(mut s, c)?; Option<sennctl.link.Error>.None } catch { e => .Some(e) }
+}
+
+test "devices are read, connected and disconnected" {
+    provide { sennctl.fake.Headset } {
+        let s = read()?
+        assert s.multipoint == .Some(true) && s.devices.len() == 3
+        assert s.devices[0].here && !s.devices[1].here && s.devices[1].name == "phone"
+        assert s.devices[1].joined == .Connected && s.devices[2].joined == .Away
+        let (desk, phone, tablet) = (s.devices[0].address, s.devices[1].address, s.devices[2].address)
+        assert refused(mut s, .SetDevice { address: desk, on: false }) == .Some(.ThisComputer)
+        assert refused(mut s, .SetDevice { address: tablet, on: true }) == .Some(.Full)
+        assert refused(mut s, .SetDevice { address: [9, 9, 9, 9, 9, 9], on: true }) == .Some(.NoDevice)
+        apply(mut s, .SetDevice { address: phone, on: false })?
+        assert s.devices[1].joined == .Away && s.has_room()
+        apply(mut s, .SetDevice { address: tablet, on: true })?
+        assert s.devices[2].joined == .Connected && !s.has_room()
+        apply(mut s, .SetMultipoint(false))?
+        assert s.multipoint == .Some(false) && !s.has_room()
+        for id in sennctl.fake.Control.sent() { assert !sennctl.gaia.is_forbidden(id) }
+    }
+}
+
+test "other firmware is read only: nothing is written" {
+    provide { sennctl.fake.Updated } {
+        let s = read()?
+        assert !s.writable()
+        let before = sennctl.fake.Control.sent().len()
+        let refused = try { apply(mut s, .SetMode(.Off))?; false } catch {
+            sennctl.link.Error.ReadOnly => true,
+            _ => ?,
+        }
+        assert refused
+        assert sennctl.fake.Control.sent().len() == before
+    }
+}
+
+test "no command this program uses is on the forbidden list" {
+    for w in switches() {
+        assert !sennctl.gaia.is_forbidden(w.get)
+        assert !sennctl.gaia.is_forbidden(w.set)
+    }
+    provide { sennctl.fake.Headset } {
+        let s = read()?
+        apply(mut s, .SetLevel(10))?
+        apply(mut s, .SetGain { band: 0, gain: 10 })?
+        for id in sennctl.fake.Control.sent() { assert !sennctl.gaia.is_forbidden(id) }
+    }
+}
+
+test "finds the headset and builds its socket address" {
+    let listing = "Device 11:22:33:44:55:66 Some Mouse\nDevice AA:BB:CC:DD:EE:0F MOMENTUM 5\n"
+    let .Some(text) = sennctl.rfcomm.find_address(listing) else { assert false; return }
+    let .Some(bytes) = sennctl.rfcomm.parse_address(text) else { assert false; return }
+    assert sennctl.rfcomm.socket_address(bytes, 12) == b"\x1F\x00\x0F\xEE\xDD\xCC\xBB\xAA\x0C\x00"
+    assert sennctl.rfcomm.parse_address("AA:BB:CC:DD:EE") is .None
+    assert sennctl.rfcomm.parse_address("AA:BB:CC:DD:EE:GG") is .None
+}

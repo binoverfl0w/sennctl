@@ -1,0 +1,62 @@
+namespace sennctl.gaia
+
+priv fn frame_of(bytes: [u8]) -> Option<Frame> {
+    match scan(bytes) {
+        .Got { frame, used } if used == bytes.len() => .Some(frame.clone()),
+        _ => .None,
+    }
+}
+
+test "a request matches the bytes the phone app sends" {
+    assert encode(0x0603, [])? == b"\xFF\x03\x00\x00\x04\x95\x06\x03"
+    assert encode(0x1002, [0])? == b"\xFF\x03\x00\x01\x04\x95\x10\x02\x00"
+}
+
+test "one command goes to the chip maker, and only its reply counts" {
+    assert encode(MULTIPOINT, [0])? == b"\xFF\x03\x00\x01\x00\x1D\x0E\x00\x00"
+    for command in 0u16..0x4000 { assert (vendor_of(command) == QUALCOMM) == (command == 0x0E00) }
+    let reply = Frame { vendor: QUALCOMM, command: 0x0F00, payload: [] }
+    assert relate(reply, MULTIPOINT) == .Reply
+    assert relate(Frame { vendor: SENNHEISER, ..reply.clone() }, MULTIPOINT) == .Other
+}
+
+test "a recorded battery reply decodes" {
+    let f = frame_of(b"\xFF\x03\x00\x01\x04\x95\x07\x03\x32")
+    assert f == .Some(Frame { vendor: SENNHEISER, command: 0x0703, payload: [50] })
+    let .Some(g) = f else { return }
+    assert relate(g, 0x0603) == .Reply
+    assert relate(g, 0x0602) == .Other
+}
+
+test "dangerous commands never encode" {
+    let ids: Vec<u16> = [0x0605, 0x0607, 0x060F, 0x0613, 0x0685, 0x1405, 0x1406, 0x0040, 0x0200, 0x0212]
+    for id in ids {
+        let refused = try { encode(id, [])?; false } catch { Refused.Forbidden { .. } => true, Refused.TooLong { .. } => false }
+        assert refused
+    }
+}
+
+test "any payload survives a round trip, in any split" (seed: u64, mut t: std.Tape) {
+    let n = t.pick(255)
+    let payload: Vec<u8> = []
+    for i in 0..n { payload.push(t.pick(256).to_u8()) }
+    let bytes = encode(0x1001, payload)?
+    let cut = t.pick(bytes.len())
+    assert scan(bytes.view_of()[0..cut]) == .Partial
+    let .Some(f) = frame_of(bytes) else { assert false; return }
+    assert f.payload == payload
+}
+
+test "garbage never traps and always makes progress" (seed: u64, mut t: std.Tape) {
+    let junk: Vec<u8> = []
+    for i in 0..t.pick(40) { junk.push(t.pick(256).to_u8()) }
+    let at: u64 = 0
+    while at < junk.len() {
+        match scan(junk.view_of()[at..]) {
+            .Got { used, .. } => { at += used }
+            .Junk { skip } => { assert skip > 0; at += skip }
+            .Partial => { break }
+        }
+    }
+    assert at <= junk.len()
+}

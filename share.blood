@@ -1,0 +1,28 @@
+/// The latest reading, left where the bar can find it. The headphones accept one connection at
+/// a time, so whichever program holds it shares what it sees.
+namespace sennctl.share
+
+/// A program with the connection writes every 2 seconds, so anything older is from one that quit.
+const FRESH_NS: i64 = 7_000_000_000
+
+/// Where it goes; empty when there is no runtime directory. Looked up once, on the main task.
+pub fn path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_RUNTIME_DIR") { .Some(dir) => "$dir/sennctl-bar.json", .None => "" }
+}
+
+/// Best effort: without the file the bar only updates more slowly.
+pub fn put(file: str, s: sennctl.headset.State) needs { std.sys.Fs } {
+    if file == "" { return }
+    let line = sennctl.cli.status_waybar(s)
+    try { std.sys.Fs.write_atomic(file, std.bytes.of_str(line))? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// The line another program wrote in the last few seconds.
+pub fn get(file: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    if file == "" { return .None }
+    try {
+        let age = std.sys.Clock.wall().ns - std.sys.Fs.stat(file)?.modified.ns
+        if age > FRESH_NS { return .None }
+        .Some(std.text.from_utf8_lossy(std.sys.Fs.read_os(std.path.OsPath.from_str(file))?))
+    } catch { std.sys.IoError { .. } => .None }
+}

@@ -1,0 +1,138 @@
+/// A MOMENTUM 5 in memory, seeded with replies recorded from a real one.
+namespace sennctl.fake
+
+pub struct Memory {
+    /// Read command to reply.
+    pub replies: Map<u16, Vec<u8>>
+    pub gains: Vec<u8>
+    pub sent: Vec<u16>
+    /// The state byte of each paired device.
+    pub joined: [u8; 3]
+}
+
+/// This computer, a phone and a tablet.
+const PAIRED: [str; 3] = ["desk", "phone", "tablet"]
+
+priv fn address_of(i: u64) -> [u8; 6] { [2, 0, 0, 0, 0, i.to_u8()] }
+
+priv fn seeded(minor: u8) -> Memory {
+    let m: Map<u16, Vec<u8>> = Map.new()
+    m.insert(0x1206, b"M5AEBT Black\x00")
+    m.insert(0x1201, [0, 6, 0, minor, 0, 5])
+    m.insert(0x0603, [50])
+    m.insert(0x0602, [1, 0])
+    m.insert(0x0402, [3])
+    m.insert(0x0800, [5])
+    m.insert(0x1A05, [1])
+    m.insert(0x1A01, [1, 0, 3, 1, 2, 0])
+    m.insert(0x1A03, [0])
+    for w in sennctl.headset.switches() { m.insert(w.get, [0]) }
+    m.insert(0x1409, [2])
+    m.insert(0x1413, [2, 0, 0, 0, 0, 0])
+    Memory { replies: move m, gains: [0, 0, 0, 0, 0, 0, 0, 0], sent: [], joined: [3, 2, 1] }
+}
+
+/// Reads answer from memory; writes update it and answer empty, as the headset does.
+priv fn answer(mut m: Memory, command: u16, payload: [u8]) -> Result<Vec<u8>, sennctl.link.Error> {
+    m.sent.push(command)
+    if command == 0x1002 && payload.len() == 1 { return .Ok([m.gains[payload[0].to_u64()]]) }
+    if command == 0x1001 && payload.len() == 2 { m.gains[payload[0].to_u64()] = payload[1]; return .Ok([]) }
+    if command == 0x140D {
+        let list: Vec<u8> = [3]
+        for i in 0..3 { for b in address_of(i) { list.push(b) } }
+        return .Ok(move list)
+    }
+    if (command == 0x140E || command == 0x140F || command == 0x1410) && payload.len() == 6 {
+        let i = payload[5].to_u64()
+        if i > 2 { return .Err(.Rejected { command }) }
+        if command != 0x140E { m.joined[i] = if command == 0x140F { 2 } else { 1 }; return .Ok([]) }
+        let card: Vec<u8> = []
+        for b in payload { card.push(b) }
+        for b in [m.joined[i], 0u8, 0, 3] { card.push(b) }
+        for b in std.bytes.of_str(PAIRED[i]) { card.push(b) }
+        card.push(0)
+        return .Ok(move card)
+    }
+    if command == sennctl.gaia.MULTIPOINT {
+        m.replies.insert(0x1409, [payload[0] + 1])
+        if payload[0] == 0 { m.joined[1] = 1; m.joined[2] = 1 }
+        return .Ok([])
+    }
+    if command == 0x1A04 { m.replies.insert(0x1A05, [payload[0]]); return .Ok([]) }
+    if command == 0x1A02 { m.replies.insert(0x1A03, [payload[0]]); return .Ok([]) }
+    if command == 0x1A00 {
+        let pairs = m.replies.lookup(0x1A01) ?? []
+        let i: u64 = 0
+        while i + 1 < pairs.len() {
+            if pairs[i] == payload[0] { pairs[i + 1] = payload[1] }
+            i += 2
+        }
+        m.replies.insert(0x1A01, move pairs)
+        return .Ok([])
+    }
+    for w in sennctl.headset.switches() {
+        if w.set == command { m.replies.insert(w.get, [payload[0]]); return .Ok([]) }
+    }
+    match m.replies.lookup(command) {
+        .Some(r) => .Ok(r.clone()),
+        .None => .Err(.Rejected { command }),
+    }
+}
+
+pub shareable service Control {
+    /// Every command received so far.
+    fn sent() -> Vec<u16>;
+}
+
+priv fn ask_in(memory: Shared<Mutex<Memory>>, command: u16, payload: [u8]) -> Vec<u8> fails { sennctl.link.Error } {
+    match Shared.with_mutex(memory, { mut m => answer(mut m, command, payload) }) {
+        .Ok(r) => r.clone(),
+        .Err(e) => fail e,
+    }
+}
+
+priv fn sent_in(memory: Shared<Mutex<Memory>>) -> Vec<u16> { Shared.with_mutex(memory, { mut m => m.sent.clone() }) }
+
+/// The headset on the firmware writes are allowed on.
+pub layer Headset: sennctl.link.Link, Control {
+    let memory: Shared<Mutex<Memory>> = Shared.new_mutex<Memory>(seeded(21))
+    fn ask(command: u16, payload: [u8]) -> Vec<u8> fails { sennctl.link.Error } { ask_in(memory, command, payload)? }
+    fn sent() -> Vec<u16> { sent_in(memory) }
+}
+
+/// The same headset after an update this program has not been checked on.
+pub layer Updated: sennctl.link.Link, Control {
+    let memory: Shared<Mutex<Memory>> = Shared.new_mutex<Memory>(seeded(22))
+    fn ask(command: u16, payload: [u8]) -> Vec<u8> fails { sennctl.link.Error } { ask_in(memory, command, payload)? }
+    fn sent() -> Vec<u16> { sent_in(memory) }
+}
+
+/// How often the pretend phone taps a preset, in readings of the equalizer.
+const TAP_EVERY: u64 = 10
+const TAPS: u64 = 6
+
+pub struct Phone { memory: Memory, rounds: u64 = 0, tap: u64 = 0, band: u64 = 8 }
+
+/// The gain the pretend phone app stores for a preset.
+pub fn tapped(tap: u64, band: u64) -> i64 { (tap * 5 + band).to_i64() - 20 }
+
+/// Like the app, it writes one band at a time, so a reading in between is half old, half new.
+priv fn answer_phone(mut p: Phone, command: u16, payload: [u8]) -> Result<Vec<u8>, sennctl.link.Error> {
+    if command == 0x1002 && payload[0] == 0 {
+        p.rounds += 1
+        if p.rounds % TAP_EVERY == 0 && p.tap < TAPS { p.tap += 1; p.band = 0 }
+    }
+    if p.band < 8 { p.memory.gains[p.band] = tapped(p.tap, p.band).to_u8(); p.band += 1 }
+    answer(mut p.memory, command, payload)
+}
+
+/// The headset while somebody taps six presets in the phone app.
+pub layer Tapped: sennctl.link.Link {
+    let phone: Shared<Mutex<Phone>> = Shared.new_mutex<Phone>(Phone { memory: seeded(21) })
+    fn ask(command: u16, payload: [u8]) -> Vec<u8> fails { sennctl.link.Error } {
+        match Shared.with_mutex(phone, { mut p => answer_phone(mut p, command, payload) }) {
+            .Ok(r) => r.clone(),
+            .Err(e) => fail e,
+        }
+    }
+}

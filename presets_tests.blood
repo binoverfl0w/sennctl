@@ -1,0 +1,60 @@
+namespace sennctl.presets
+
+test "saved curves read back, replace built-in ones, and leave the rest of the file alone" {
+    let text = "# mine\nrock = +1.5,0.0,0,0,0,0,0,-2\nbroken = 1,2\nloud = 9,0,0,0,0,0,0,0\n"
+    let saved = parse(text)
+    assert saved.len() == 1 && saved[0].gains == [15, 0, 0, 0, 0, 0, 0, -20]
+    let next = with_line(with_line(text, "rock", [10, 0, 0, 0, 0, 0, 0, 0]), "warm", [5, 0, 0, 0, 0, 0, 0, 0])
+    assert next.contains("# mine\n") && next.contains("broken = 1,2\n")
+    let list = all(parse(next))
+    assert list.len() == 7
+    let .Some(rock) = find(list, "Rock") else { assert false; return }
+    assert list[rock].gains[0] == 10
+    let .Some(warm) = find(list, "warm") else { assert false; return }
+    assert list[warm].gains[0] == 5
+    assert find(list, "flat") == find(list, "neutral")
+    assert matching(list, [-35, -10, 10, 6, -10, -5, -5, 30]) == find(list, "audiophile")
+    assert matching(list, []) is .None
+}
+
+test "every app preset can be saved and no name breaks the file" {
+    for name in APP { assert is_name(name) }
+    for name in ["", "a=b", "a b", "Rock", "a\nb", "aaaaaaaaaaaaaaaaaaaaaaaa"] { assert !is_name(name) }
+}
+
+test "a half-written curve is not learned" {
+    let ear = sennctl.learn.Ear.new([0, 0])
+    let readings: Vec<Vec<i64>> = [[0, 0], [0, 0], [0, 0], [3, 0], [3, 0], [3, 4], [3, 4]]
+    for g in readings { assert !ear.hear(g) }
+    assert ear.hear([3, 4]) && ear.settled == [3, 4]
+    // Once only.
+    for i in 0..5 { assert !ear.hear([3, 4]) }
+}
+
+test "learning saves what the phone taps, skips what it does not, and puts the old curve back" {
+    provide { sennctl.fake.Tapped, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null } {
+        let s = sennctl.headset.read()?
+        sennctl.headset.apply(mut s, .SetGain { band: 3, gain: 25 })?
+        let mine = s.gains.clone()
+        let file = "/config/sennctl/presets"
+        std.sys.Fs.create_dir("/config")?
+        let said = sennctl.learn.run(mut s, file)?
+        assert said.contains("saved 6 of 7")
+        let saved = load(file)
+        assert saved.len() == 6 && find(saved, "jazz") is .None
+        for i in 0..6 {
+            assert saved[i].name == APP[i]
+            for b in 0..8 { assert saved[i].gains[b] == sennctl.fake.tapped(i + 1, b) }
+        }
+        assert sennctl.headset.read_gains()? == mine
+        save(file, "jazz", mine)?
+        assert load(file).len() == 7
+    }
+}
+
+test "without a home nothing is saved, and it says so" {
+    provide { std.sys.MemFs } {
+        let told = try { save("", "x", [0])?; false } catch { NotSaved { .. } => true }
+        assert told
+    }
+}

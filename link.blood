@@ -1,0 +1,34 @@
+/// One request, one reply: the connection to the headset as a service, so tests and `--demo`
+/// can swap in a simulated one.
+namespace sennctl.link
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// No paired MOMENTUM 5 is known to BlueZ.
+    NotPaired
+    /// The headset is off, out of range, or not connected to this computer.
+    Unreachable { code: i32 }
+    Timeout
+    Lost { code: i32 }
+    /// The headset answered with an error frame.
+    Rejected { command: u16 }
+    /// This program refuses to send the command.
+    Refused { command: u16 }
+    /// The reply is not shaped as expected.
+    BadReply { command: u16 }
+    /// Settings are only changed on the firmware they were checked on.
+    ReadOnly
+    /// No paired device goes by that name or number.
+    NoDevice
+    /// Disconnecting the computer this runs on would saw off its own branch.
+    ThisComputer
+    /// The device is playing; the headset does not let go of it then.
+    Playing
+    /// As many devices are connected as the headset allows.
+    Full
+}
+
+pub shareable service Link {
+    /// Sends `command` and returns the payload of its reply.
+    fn ask(command: u16, payload: [u8]) -> Vec<u8> fails { Error };
+}

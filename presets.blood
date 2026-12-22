@@ -1,0 +1,141 @@
+/// Equalizer curves by name. The headset stores only the eight gains; the names live in the phone
+/// app, and here.
+namespace sennctl.presets
+
+@derive(Eq, Show)
+pub struct Preset { pub name: str, pub gains: [i64; 8] }
+
+@derive(Eq, Show)
+pub struct NotSaved { pub file: str }
+
+/// The app's own names, in its order. Their curves are not published: `sennctl eq learn` collects them.
+pub const APP: [str; 7] = ["rock", "pop", "dance", "hip-hop", "classical", "movie", "jazz"]
+const MAX_NAME: u64 = 16
+
+/// The two app presets whose gains are on record.
+priv fn known() -> Vec<Preset> {
+    [
+        Preset { name: "neutral", gains: [0, 0, 0, 0, 0, 0, 0, 0] },
+        Preset { name: "audiophile", gains: [-35, -10, 10, 6, -10, -5, -5, 30] },
+    ]
+}
+
+/// Curves of this program, not of the app.
+priv fn extra() -> Vec<Preset> {
+    [
+        Preset { name: "warm", gains: [25, 15, 0, 0, -5, -10, -10, -10] },
+        Preset { name: "bright", gains: [-10, -5, 0, 5, 15, 20, 25, 20] },
+        Preset { name: "vocal", gains: [-20, -5, 20, 25, 15, 0, -5, -5] },
+        Preset { name: "vshape", gains: [30, 10, -15, -10, 5, 20, 25, 20] },
+    ]
+}
+
+/// Everything there is to choose from. A saved curve replaces a built-in one of the same name.
+pub fn all(saved: [Preset]) -> Vec<Preset> {
+    let out: Vec<Preset> = []
+    for p in known() { if find(saved, p.name) is .None { out.push(p.clone()) } }
+    for p in saved { out.push(p.clone()) }
+    for p in extra() { if find(saved, p.name) is .None { out.push(p.clone()) } }
+    out
+}
+
+pub fn find(list: [Preset], name: str) -> Option<u64> {
+    let wanted = if name == "flat" { "neutral" } else { name.clone() }
+    for i in 0..list.len() { if std.text.eq_ignore_ascii_case(list[i].name, wanted) { return .Some(i) } }
+    .None
+}
+
+/// The preset with exactly these gains.
+pub fn matching(list: [Preset], gains: [i64]) -> Option<u64> {
+    if gains.len() != 8 { return .None }
+    for i in 0..list.len() {
+        let same = true
+        for b in 0..8 { if gains[b] != list[i].gains[b] { same = false } }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+/// Small letters, digits and dashes.
+pub fn is_name(name: str) -> bool {
+    if name.len() == 0 || name.len() > MAX_NAME { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+pub fn gains_text(gains: [i64]) -> str {
+    let out = ""
+    for i in 0..gains.len() {
+        if i > 0 { out.push(",") }
+        out.push(sennctl.cli.show_gain(gains[i]))
+    }
+    out
+}
+
+/// Eight gains separated by commas.
+pub fn parse_gains(text: str) -> Option<[i64; 8]> {
+    let parts = text.split(",")
+    if parts.len() != 8 { return .None }
+    let out: [i64; 8] = [0; 8]
+    for i in 0..8 {
+        out[i] = try { sennctl.cli.parse_gain(parts[i])? } catch { sennctl.cli.BadUsage { .. } => return .None }
+    }
+    .Some(out)
+}
+
+/// One `name = gains` a line; other lines are skipped.
+pub fn parse(text: str) -> Vec<Preset> {
+    let out: Vec<Preset> = []
+    for line in text.lines() {
+        let sides = line.split("=")
+        if sides.len() != 2 { continue }
+        let name = sides[0].trim().clone()
+        if !is_name(name) || find(out, name) is .Some(_) { continue }
+        if parse_gains(sides[1]) is .Some(gains) { out.push(Preset { name, gains }) }
+    }
+    out
+}
+
+/// Where saved curves are kept; empty without a home. Looked up on the main task.
+pub fn path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) && dir != "" { return "$dir/sennctl/presets" }
+    match std.sys.Env.var("HOME") { .Some(home) => "$home/.config/sennctl/presets", .None => "" }
+}
+
+pub fn load(file: str) -> Vec<Preset> needs { std.sys.Fs } {
+    if file == "" { return [] }
+    let text = try { std.text.from_utf8_lossy(std.sys.Fs.read_os(std.path.OsPath.from_str(file))?) } catch { std.sys.IoError { .. } => "" }
+    parse(text)
+}
+
+/// Adds or replaces one line and leaves the rest of the file, comments included, as it is.
+pub fn with_line(text: str, name: str, gains: [i64]) -> str {
+    let mine = "$name = ${gains_text(gains)}"
+    let out = ""
+    let placed = false
+    for line in text.lines() {
+        let sides = line.split("=")
+        if sides.len() == 2 && sides[0].trim() == name {
+            if !placed { out.push("$mine\n") }
+            placed = true
+        } else { out.push("$line\n") }
+    }
+    if !placed { out.push("$mine\n") }
+    out
+}
+
+pub fn save(file: str, name: str, gains: [i64]) needs { std.sys.Fs } fails { NotSaved } {
+    if file == "" { fail NotSaved { file: "(no file in a demo)" } }
+    let old = try { std.text.from_utf8_lossy(std.sys.Fs.read_os(std.path.OsPath.from_str(file))?) } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => "# Equalizer curves for sennctl: gains in dB at 90 325 1.5k 2.5k 4.5k 8k 13k 16k Hz.\n",
+        // Never write over a file that could not be read.
+        std.sys.IoError { .. } => fail NotSaved { file: file.clone() },
+    }
+    try { std.sys.Fs.create_dir(std.path.parent(file)?)? } catch { _ => {} }
+    try { std.sys.Fs.write_atomic(file, std.bytes.of_str(with_line(old, name, gains)))? } catch {
+        std.sys.IoError { .. } => fail NotSaved { file: file.clone() },
+    }
+}

@@ -1,0 +1,78 @@
+/// The bar item: one JSON line for Waybar whenever something changes, and an empty one while
+/// the headphones are away.
+namespace sennctl.bar
+
+const TICK_NS: i64 = 1_000_000_000
+/// Asking BlueZ whether the headphones are here is cheap; dialling them is not.
+const LOOK_EVERY: u64 = 3
+const READ_EVERY: u64 = 20
+
+/// What `bluetoothctl info` says about one device.
+@derive(Copy, Eq, Show)
+pub enum Presence { Away, Here { battery: Option<u64> } }
+
+/// `None` when it says neither, as when the command itself failed.
+pub fn presence(info: str) -> Option<Presence> {
+    if info.contains("\n\tConnected: no") || info.contains("not available") { return .Some(.Away) }
+    if !info.contains("\n\tConnected: yes") { return .None }
+    // "Battery Percentage: 0x3c (60)"
+    for line in info.lines() {
+        if !line.contains("Battery Percentage:") { continue }
+        let words = line.split("(")
+        if words.len() != 2 { continue }
+        let digits = words[1].trim().replace(")", "")
+        let n = try { Option<u64>.Some(std.num.parse_u64(digits)?) } catch { _ => .None }
+        return .Some(.Here { battery: n })
+    }
+    .Some(.Here { battery: .None })
+}
+
+priv fn look(address: sennctl.rfcomm.Address) -> Option<Presence> needs { std.sys.Process } {
+    try {
+        let r = std.sys.Process.run_status(std.sys.Command {
+            program: "bluetoothctl", args: ["info", address.show()], cwd: "", stdout: .Capture, stderr: .Null,
+            timeout_ns: 3_000_000_000,
+        })?
+        presence(r.stdout)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn read(address: sennctl.rfcomm.Address) -> Option<str> needs { sennctl.rfcomm.BtSys, std.os.Libc, std.sys.Clock } {
+    provide { sennctl.rfcomm.Live(address) } {
+        try {
+            let s = sennctl.headset.State {}
+            sennctl.headset.read_live(mut s)?
+            Option<str>.Some(sennctl.cli.status_waybar(s))
+        } catch { _ => .None }
+    }
+}
+
+/// Prints until the reader goes away.
+pub fn watch(address: sennctl.rfcomm.Address) needs {
+    sennctl.rfcomm.BtSys, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio,
+} fails { std.sys.IoError } {
+    let shared = sennctl.share.path()
+    let shown = ""
+    let here: Presence = .Away
+    let tick: u64 = 0
+    let next_read: u64 = 0
+    while true {
+        if tick % LOOK_EVERY == 0 { here = look(address) ?? here }
+        let line = match here {
+            .Away => { next_read = tick; sennctl.cli.waybar_line("", "", "idle", 0) }
+            .Here { battery } => {
+                let live = sennctl.share.get(shared)
+                if live is .None && tick >= next_read { live = read(address); next_read = tick + READ_EVERY }
+                // Busy and nobody sharing: keep what is shown, or start from what BlueZ knows.
+                live ?? if shown.contains("MOMENTUM") { shown.clone() }
+                    else { sennctl.cli.waybar_line("${battery ?? 0}%", "MOMENTUM 5", "waiting", battery ?? 0) }
+            }
+        }
+        if line != shown {
+            std.sys.Stdio.write_out("$line\n")?
+            shown = line
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: TICK_NS })
+        tick += 1
+    }
+}
