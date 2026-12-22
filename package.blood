@@ -1,6 +1,6 @@
 Package {
     name: "sennctl"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "sennctl.main"
     // `connect` and `setsockopt` with Bluetooth's own address layout. Nothing here is written in C.
     ffi: Ffi { symbols: ["connect", "setsockopt"] }

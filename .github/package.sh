@@ -1,0 +1,16 @@
+#!/bin/sh
+# Packs ./sennctl for a release: dist/sennctl-VERSION-linux-x86_64.tar.gz and its checksum.
+set -eu
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
+name=sennctl-$version-linux-x86_64
+
+rm -rf dist
+mkdir -p "dist/$name/licenses/blood"
+cp sennctl README.md PROTOCOL.md LICENSE "dist/$name/"
+# The program contains parts of Blood's standard library and packages.
+for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$HOME/.blood/default/$f" "dist/$name/licenses/blood/"; done
+tar -C dist --sort=name --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" "$name"
+rm -r "dist/$name"
+(cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
+cat dist/SHA256SUMS

@@ -10,17 +10,32 @@ devices. Written in [Blood](https://github.com/anomalyco/blood).
 
 ## Install
 
-You need:
+You need a 64-bit x86 Linux from about 2022 or later (glibc 2.34), BlueZ with `bluetoothctl` (`bluez-utils` on Arch,
+`bluez` on Debian and Fedora), and the headphones paired.
 
-- A recent 64-bit x86 Linux; it was built on Arch and Ubuntu 24.04
-- [Blood](https://github.com/anomalyco/blood#install) 0.0.19 in `~/.blood/bin` or on the path, and Clang 16 or newer
-- BlueZ with `bluetoothctl` (`bluez-utils` on Arch, `bluez` on Debian and Fedora), and the headphones paired
+Download `sennctl-VERSION-linux-x86_64.tar.gz` from the
+[latest release](https://github.com/binoverfl0w/sennctl/releases/latest), then:
+
+```sh
+tar xzf sennctl-*-linux-x86_64.tar.gz
+install -Dm755 sennctl-*-linux-x86_64/sennctl ~/.local/bin/sennctl
+```
+
+GitHub builds the release from this source. To check that yours is one of those:
+`gh attestation verify sennctl-*.tar.gz --repo binoverfl0w/sennctl`
+
+### From source
+
+This needs [Blood](https://github.com/anomalyco/blood#install) 0.0.19 in `~/.blood/bin` or on the path, and Clang 16
+or newer.
 
 ```sh
 git clone https://github.com/binoverfl0w/sennctl
 cd sennctl
 ./build.sh --install    # links ~/.local/bin/sennctl to this folder
 ```
+
+## Use
 
 ```sh
 sennctl                 # terminal interface
