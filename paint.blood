@@ -1,0 +1,394 @@
+/// The three pictures: the listener in the noise, the level track, and the equalizer curve.
+namespace senn
+
+// Rosé Pine, the colours of the bar.
+pub fn base() -> ui.Color { ui.Color.from_rgb(0x191724, 1.0) }
+pub fn surface() -> ui.Color { ui.Color.from_rgb(0x1f1d2e, 1.0) }
+pub fn overlay() -> ui.Color { ui.Color.from_rgb(0x26233a, 1.0) }
+pub fn muted() -> ui.Color { ui.Color.from_rgb(0x6e6a86, 1.0) }
+pub fn subtle() -> ui.Color { ui.Color.from_rgb(0x908caa, 1.0) }
+pub fn ink() -> ui.Color { ui.Color.from_rgb(0xe0def4, 1.0) }
+pub fn love() -> ui.Color { ui.Color.from_rgb(0xeb6f92, 1.0) }
+pub fn gold() -> ui.Color { ui.Color.from_rgb(0xf6c177, 1.0) }
+pub fn rose() -> ui.Color { ui.Color.from_rgb(0xebbcba, 1.0) }
+pub fn foam() -> ui.Color { ui.Color.from_rgb(0x9ccfd8, 1.0) }
+pub fn iris() -> ui.Color { ui.Color.from_rgb(0xc4a7e7, 1.0) }
+
+pub fn mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    let k = ui.clamp01(t)
+    ui.Color {
+        r: std.f32.lerp(a.r, b.r, k), g: std.f32.lerp(a.g, b.g, k),
+        b: std.f32.lerp(a.b, b.b, k), a: std.f32.lerp(a.a, b.a, k),
+    }
+}
+
+pub fn fade(c: ui.Color, alpha: f32) -> ui.Color { ui.Color { a: c.a * alpha, ..c } }
+
+/// Violet for silence, blue in between, gold for the open world.
+pub fn accent(open: f32) -> ui.Color {
+    if open < 0.5 { mix(iris(), foam(), open * 2.0) } else { mix(foam(), gold(), open * 2.0 - 1.0) }
+}
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+priv fn pen(width: f32, c: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink: c, caps: ui.CAP_ROUND }
+}
+
+/// A filled circle: a dot of a line with round ends.
+priv fn disc(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, color: ui.Color) {
+    c.line(pt(x - 0.01, y), pt(x + 0.01, y), pen(r * 2.0, color))
+}
+
+/// 0 below `a`, 1 above `b`, smooth between.
+priv fn ramp(a: f32, b: f32, x: f32) -> f32 {
+    let t = ui.clamp01((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Seconds for sine waves: wrapped, so a machine that has been up for weeks still moves smoothly.
+pub fn clock(t: ui.Time) -> f32 {
+    let s = t.seconds()
+    (s - std.f64.floor(s / 3600.0) * 3600.0).to_f32()
+}
+
+const PI: f32 = 3.1415927
+
+// ---- the listener ----
+
+pub const SCENE_W: f32 = 380.0
+pub const SCENE_H: f32 = 158.0
+
+@derive(Copy)
+pub struct Scene {
+    /// How much sound gets through, 0 to 1, already eased.
+    pub open: f32
+    /// 1 with the headphones on the head, 0 lifted off it.
+    pub worn: f32
+    pub alive: f32
+    pub adaptive: bool
+    pub off: bool
+    /// 1 while this computer plays something, 0 in silence, eased.
+    pub music: f32
+    /// Some connected device is playing, perhaps one that cannot be heard from here.
+    pub playing: bool
+}
+
+const LINES: u64 = 5
+const STEPS: u64 = 38
+
+/// Measurements per point: how fast the music travels outward.
+const REACH: f32 = 0.2
+
+/// Without music, the outside world drifts by. With it, every line carries one part of the sound away
+/// from the headphones, bass at the bottom and treble at the top. How much is left near the ears is the
+/// current level.
+priv fn paint_noise(mut c: ui.canvas.Ctx, s: Scene, m: Music, t: f32) {
+    let mid = SCENE_W * 0.5
+    let step = SCENE_W / STEPS.to_f32()
+    let tint = if s.off { subtle() } else { accent(s.open) }
+    for line in 0..LINES {
+        let k = line.to_f32()
+        let rest = SCENE_H * 0.5 + 6.0 + (k - 2.0) * 19.0
+        let last = pt(0.0, 0.0)
+        let half = pt(0.0, 0.0)
+        for i in 0..STEPS + 1 {
+            let x = i.to_f32() * step
+            let away = (x - mid).abs()
+            let outside = ramp(50.0, 135.0, away)
+            let sway = std.f32.sin(x * 0.047 + t * 1.9 + k * 1.3) * 0.55
+                + std.f32.sin(x * 0.021 - t * 1.2 + k * 2.1) * 0.35
+                + std.f32.sin(x * 0.098 + t * 3.1 + k * 0.7) * 0.22
+            let loud = m.at(LINES - 1 - line, away * REACH)
+            // Short waves for treble, long ones for bass.
+            let ripple = std.f32.sin(away * (0.125 - k * 0.022) - t * (9.0 - k * 1.1))
+            let y = std.f32.lerp(sway * 9.0, ripple * (1.2 + 17.0 * loud), s.music)
+            let here = pt(x, rest + y * s.alive * (outside + (1.0 - outside) * s.open * 0.8))
+            if i > 0 {
+                let edge = ramp(0.0, 46.0, std.num.min(x, SCENE_W - x))
+                let near = 0.30 + 0.5 * outside + 0.25 * s.open
+                let color = fade(mix(tint, muted(), outside * 0.65), edge * near * (0.35 + 0.65 * s.alive) * (1.0 + s.music * (loud * 0.7 - 0.25)))
+                let next = ui.canvas.Pt.mid(last, here)
+                // Flat ends: round ones would show as beads where the pieces meet.
+                if i > 1 { c.quad_bezier(half, last, next, ui.canvas.StrokeStyle { width: 1.8, ink: color }) }
+                half = next
+            } else { half = here }
+            last = here
+        }
+    }
+}
+
+/// A little note that floats up beside the head and fades.
+priv fn paint_note(mut c: ui.canvas.Ctx, x: f32, y: f32, phase: f32, strength: f32, color: ui.Color) {
+    let a = ramp(0.0, 0.2, phase) * (1.0 - ramp(0.6, 1.0, phase)) * strength
+    if a < 0.02 { return }
+    let px = x + std.f32.sin(phase * 7.0) * 4.0
+    let py = y - phase * 46.0
+    let p = pen(1.6, fade(color, a))
+    disc(mut c, px, py, 3.0, fade(color, a))
+    c.line(pt(px + 2.6, py), pt(px + 2.6, py - 11.0), p)
+    c.quad_bezier(pt(px + 2.6, py - 11.0), pt(px + 4.0, py - 7.5), pt(px + 7.5, py - 7.0), p)
+}
+
+/// Light around the listener, in the colour of the moment. A canvas holds 128 triangles; this takes 120.
+pub fn paint_glow(mut c: ui.canvas.Ctx, color: ui.Color, strength: f32) {
+    let mid = pt(SCENE_W * 0.5, SCENE_H * 0.5 + 6.0)
+    // Rings that fade fast first and slowly after, so no edge shows.
+    let share: [f32; 4] = [1.0, 0.48, 0.14, 0.0]
+    for ring in 0..3 {
+        let (r0, r1) = (ring.to_f32() / 3.0, (ring + 1).to_f32() / 3.0)
+        let (c0, c1) = (fade(color, strength * share[ring]), fade(color, strength * share[ring + 1]))
+        for i in 0..24 {
+            let (a, b) = (i.to_f32() / 24.0 * PI * 2.0, (i + 1).to_f32() / 24.0 * PI * 2.0)
+            let (ax, ay, bx, by) = (std.f32.cos(a) * 205.0, std.f32.sin(a) * 118.0, std.f32.cos(b) * 205.0, std.f32.sin(b) * 118.0)
+            let p0 = pt(mid.x + ax * r0, mid.y + ay * r0)
+            let q0 = pt(mid.x + bx * r0, mid.y + by * r0)
+            let p1 = pt(mid.x + ax * r1, mid.y + ay * r1)
+            let q1 = pt(mid.x + bx * r1, mid.y + by * r1)
+            c.tri(p0, p1, q1, c0, c1, c1, 0u32)
+            if ring > 0 { c.tri(p0, q1, q0, c0, c1, c0, 0u32) }
+        }
+    }
+}
+
+pub fn paint_scene(s: Scene, m: Music, mut c: ui.canvas.Ctx, t: f32) {
+    paint_noise(mut c, s, m, t)
+    let tint = mix(muted(), if s.off { subtle() } else { accent(s.open) }, s.alive)
+    let x = SCENE_W * 0.5
+    let y = SCENE_H * 0.5 + 8.0 + std.f32.sin(t * 2.1) * 1.6 * s.alive * (1.0 - s.music) - m.at(0, 0.0) * 4.5 * s.music
+    let hush = (1.0 - s.open) * s.alive * s.worn * (if s.off { 0.0 } else { 1.0 })
+
+    // The bubble of quiet. In adaptive mode it breathes with the room.
+    let breath = if s.adaptive { std.f32.sin(t * 1.5) * 4.0 } else { std.f32.sin(t * 0.9) * 1.0 }
+    let r = 57.0 + breath
+    disc(mut c, x, y - 2.0, r, fade(base(), 0.25 + 0.5 * hush))
+    c.arc(pt(x, y - 2.0), r, 0.0, PI * 2.0, pen(1.5, fade(tint, 0.15 + 0.75 * hush)))
+    c.arc(pt(x, y - 2.0), r + 6.0, 0.0, PI * 2.0, pen(1.0, fade(tint, 0.35 * hush)))
+    if s.adaptive {
+        c.arc(pt(x, y - 2.0), r, t * 1.4, t * 1.4 + 1.1, pen(3.0, tint))
+    }
+
+    // Face.
+    disc(mut c, x, y + 2.0, 28.0, mix(muted(), rose(), s.alive))
+    let dark = base()
+    let look = if s.adaptive { std.f32.sin(t * 0.9) * 3.5 } else { 0.0 }
+    let awake = s.alive > 0.5 && (s.open > 0.3 || s.adaptive || s.worn < 0.5)
+    // A blink every four seconds or so.
+    let beat = t - std.f32.floor(t / 4.3) * 4.3
+    let blink = beat < 0.13
+    for side in 0..2 {
+        let ex = x + look + (if side == 0 { -10.0 } else { 10.0 })
+        if awake && !blink {
+            let er = 2.4 + 1.9 * ramp(0.4, 1.0, s.open)
+            disc(mut c, ex, y - 1.0, er, dark)
+            disc(mut c, ex + er * 0.35, y - 1.0 - er * 0.35, er * 0.32, ink())
+        } else {
+            c.arc(pt(ex, y - 3.0), 4.2, 0.45, PI - 0.45, pen(2.0, dark))
+        }
+        disc(mut c, x + (if side == 0 { -16.0 } else { 16.0 }), y + 8.0, 3.6, fade(love(), 0.35 * s.alive))
+    }
+    if s.off || s.alive < 0.5 {
+        c.line(pt(x + look - 4.0, y + 11.0), pt(x + look + 4.0, y + 11.0), pen(2.0, dark))
+    } else {
+        let grin = 4.5 + 2.0 * s.open
+        c.arc(pt(x + look, y + 8.5), grin, 0.35, PI - 0.35, pen(2.0, dark))
+    }
+
+    // Headphones, lifted when nobody wears them.
+    let up = y - (1.0 - s.worn) * 21.0
+    c.arc(pt(x, up + 2.0), 33.0, PI + 0.12, PI * 2.0 - 0.12, pen(6.5, ink()))
+    c.arc(pt(x, up + 2.0), 33.0, PI + 0.9, PI * 2.0 - 0.9, pen(2.0, fade(muted(), 0.8)))
+    for side in 0..2 {
+        let cx = x + (if side == 0 { -33.0 } else { 33.0 })
+        c.line(pt(cx, up + 1.0), pt(cx, up + 13.0), pen(16.0, tint))
+        c.line(pt(cx, up + 3.0), pt(cx, up + 11.0), pen(5.0, fade(base(), 0.35)))
+    }
+
+    let playing = s.alive * s.worn * (if s.playing { 1.0 } else { s.music }) * (1.0 - ramp(0.35, 0.8, s.open))
+    for n in 0..3 {
+        let p = t / 3.6 + n.to_f32() * 0.37
+        let side: f32 = if n % 2 == 0 { 1.0 } else { -1.0 }
+        paint_note(mut c, x + side * (47.0 + n.to_f32() * 3.0), y + 4.0, p - std.f32.floor(p), playing, tint)
+    }
+}
+
+// ---- the level ----
+
+pub const TRACK_H: f32 = 28.0
+/// Room for the moon and the waves at the ends.
+pub const TRACK_PAD: f32 = 34.0
+
+pub fn paint_track(level: f32, lit: f32, mut c: ui.canvas.Ctx) {
+    let y = TRACK_H * 0.5
+    let pad = TRACK_PAD
+    paint_icon(.Moon, mut c, 11.0, y, 0.78, mix(muted(), iris(), 0.35 + 0.65 * lit * (1.0 - level)))
+    paint_icon(.Waves, mut c, SCENE_W - 11.0, y, 0.78, mix(muted(), gold(), 0.35 + 0.65 * lit * level))
+    let span = SCENE_W - pad * 2.0
+    let at = pad + span * level
+    let mid = pad + span * 0.5
+    let cells: u64 = 40
+    for i in 0..cells {
+        let f = (i.to_f32() + 0.5) / cells.to_f32()
+        let x = pad + span * f
+        // Bright between neutral and the thumb: that is how much is being done.
+        let used = x > std.num.min(at, mid) && x < std.num.max(at, mid)
+        let half = span / cells.to_f32() * 0.5 - 1.6
+        c.line(pt(x - half, y), pt(x + half, y), pen(5.0, fade(accent(f), if used { 0.35 + 0.6 * lit } else { 0.22 })))
+    }
+    c.line(pt(mid, y - 8.0), pt(mid, y + 8.0), pen(2.0, fade(subtle(), 0.7)))
+    disc(mut c, at, y, 11.0, base())
+    disc(mut c, at, y, 9.0, mix(muted(), ink(), lit))
+    disc(mut c, at, y, 4.5, mix(overlay(), accent(level), lit))
+}
+
+pub fn paint_battery(level: f32, charging: bool, mut c: ui.canvas.Ctx, t: f32) {
+    let mid = pt(24.0, 24.0)
+    let color = if charging { foam() } else if level <= 0.15 { love() } else if level <= 0.35 { gold() } else { foam() }
+    c.arc(mid, 20.0, 0.0, PI * 2.0, pen(4.0, overlay()))
+    c.ring(mid, 20.0, 0.0 - PI * 0.5, PI * 1.5, level, pen(4.0, color))
+    if charging {
+        let a = t * 2.2
+        c.arc(mid, 20.0, a, a + 0.5, pen(4.0, fade(ink(), 0.8)))
+    }
+}
+
+// ---- the equalizer ----
+
+pub const EQ_H: f32 = 118.0
+/// Room above and below the outermost gain, as a share of the height.
+pub const EQ_MARGIN: f32 = 0.12
+const SAMPLES: u64 = 57
+
+@derive(Copy)
+pub struct Curve { pub gains: [f32; 8], pub held: Option<u64>, pub lit: f32 }
+
+priv fn band_x(band: f32) -> f32 { (band + 0.5) * SCENE_W / 8.0 }
+
+/// Tenths of a decibel to a height.
+priv fn gain_y(gain: f32) -> f32 {
+    let inner = EQ_H * (1.0 - 2.0 * EQ_MARGIN)
+    EQ_H * 0.5 - gain / senn.headset.MAX_GAIN.to_f32() * inner * 0.5
+}
+
+/// A smooth line through all bands (Catmull-Rom), flat beyond the first and last.
+pub fn curve_at(gains: [f32; 8], x: f32) -> f32 {
+    let at = std.num.clamp(x / SCENE_W * 8.0 - 0.5, 0.0, 7.0)
+    let i = std.num.min(at.to_u64(), 6)
+    let u = at - i.to_f32()
+    let p1 = gains[i]
+    let p2 = gains[i + 1]
+    let p0 = if i == 0 { p1 } else { gains[i - 1] }
+    let p3 = if i == 6 { p2 } else { gains[i + 2] }
+    0.5 * (2.0 * p1 + (p2 - p0) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u * u
+        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * u * u * u)
+}
+
+/// Deep notes to high ones.
+priv fn spectrum(f: f32) -> ui.Color {
+    if f < 0.5 { mix(love(), iris(), f * 2.0) } else { mix(iris(), foam(), f * 2.0 - 1.0) }
+}
+
+/// A preset as a picture of itself.
+pub fn paint_mini(gains: [f32; 8], w: f32, h: f32, color: ui.Color, mut c: ui.canvas.Ctx) {
+    let steps: u64 = 20
+    let pad: f32 = 7.0
+    let mid = h * 0.5
+    let last = pt(0.0, 0.0)
+    for i in 0..steps + 1 {
+        let f = i.to_f32() / steps.to_f32()
+        // Taller than to scale: the shape is what tells them apart.
+        let y = mid - std.num.clamp(curve_at(gains, f * SCENE_W) / 42.0, -1.0, 1.0) * (mid - 8.0)
+        let here = pt(pad + f * (w - pad * 2.0), y)
+        if i > 0 {
+            c.tri(last, here, pt(here.x, mid), fade(color, 0.3), fade(color, 0.3), fade(color, 0.05), 0u32)
+            c.tri(last, pt(here.x, mid), pt(last.x, mid), fade(color, 0.3), fade(color, 0.05), fade(color, 0.05), 0u32)
+            c.line(last, here, pen(2.0, color))
+        }
+        last = here
+    }
+}
+
+pub fn paint_curve(q: Curve, mut c: ui.canvas.Ctx, t: f32) {
+    let zero = gain_y(0.0)
+    for band in 0..8 {
+        let x = band_x(band.to_f32())
+        let here = q.held == .Some(band)
+        c.line(pt(x, gain_y(60.0)), pt(x, gain_y(-60.0)), pen(if here { 2.0 } else { 1.0 }, fade(muted(), if here { 0.7 } else { 0.22 })))
+    }
+    c.line(pt(0.0, zero), pt(SCENE_W, zero), ui.canvas.StrokeStyle { width: 1.0, ink: fade(muted(), 0.6), dash_period: 8.0, dash_duty: 0.5 })
+    let step = SCENE_W / (SAMPLES - 1).to_f32()
+    let last = pt(0.0, gain_y(curve_at(q.gains, 0.0)))
+    for i in 1..SAMPLES {
+        let x = i.to_f32() * step
+        // The faintest shimmer, so the curve looks like sound.
+        let g = curve_at(q.gains, x)
+        let here = pt(x, gain_y(g) + std.f32.sin(x * 0.11 + t * 3.0) * 0.5 * q.lit)
+        let color = mix(muted(), spectrum(x / SCENE_W), q.lit)
+        let top = fade(color, 0.32)
+        let clear = fade(color, 0.03)
+        c.tri(last, here, pt(x, zero), top, top, clear, 0u32)
+        c.tri(last, pt(x, zero), pt(x - step, zero), top, clear, clear, 0u32)
+        c.line(last, here, pen(2.6, color))
+        last = here
+    }
+    for band in 0..8 {
+        let x = band_x(band.to_f32())
+        let y = gain_y(q.gains[band])
+        let color = mix(muted(), spectrum(x / SCENE_W), q.lit)
+        let here = q.held == .Some(band)
+        if here { disc(mut c, x, y, 13.0, fade(color, 0.3)) }
+        disc(mut c, x, y, if here { 8.0 } else { 6.0 }, base())
+        disc(mut c, x, y, if here { 6.0 } else { 4.2 }, if here { ink() } else { color })
+    }
+}
+
+// ---- the devices ----
+
+pub const WEB_H: f32 = 150.0
+pub const NODE_W: f32 = 120.0
+pub const NODE_R: f32 = 24.0
+/// Where the row of devices starts.
+pub const NODE_TOP: f32 = 78.0
+const HUB_Y: f32 = 27.0
+
+@derive(Copy)
+pub struct Cord { pub on: f32, pub playing: bool, pub busy: bool }
+
+/// The middle of device `i` of `n`.
+pub fn node_x(i: u64, n: u64) -> f32 { SCENE_W * 0.5 + (i.to_f32() - (n.to_f32() - 1.0) * 0.5) * NODE_W }
+
+/// The headphones, and a cord to every device. Sound runs along the cord of the one that plays.
+pub fn paint_web(cords: [Cord; 3], n: u64, mut c: ui.canvas.Ctx, t: f32) {
+    let hub = pt(SCENE_W * 0.5, HUB_Y)
+    for i in 0..n {
+        let k = cords[i]
+        let to = pt(node_x(i, n), NODE_TOP + NODE_R)
+        let bend = pt(to.x, HUB_Y + 8.0)
+        let dash: f32 = 7.0
+        if k.on < 0.99 {
+            c.quad_bezier(to, bend, hub, ui.canvas.StrokeStyle { width: 1.6, ink: fade(muted(), 0.5 * (1.0 - k.on)), dash_period: dash, dash_duty: 0.45 })
+        }
+        c.quad_bezier(to, bend, hub, pen(2.4, fade(foam(), 0.45 * k.on)))
+        if k.playing || k.busy {
+            for d in 0..3 {
+                let p = t * 0.55 + d.to_f32() / 3.0
+                let f = p - std.f32.floor(p)
+                let g = 1.0 - f
+                let x = g * g * to.x + 2.0 * g * f * bend.x + f * f * hub.x
+                let y = g * g * to.y + 2.0 * g * f * bend.y + f * f * hub.y
+                disc(mut c, x, y, 3.2, fade(if k.busy { gold() } else { foam() }, ramp(0.0, 0.2, f)))
+            }
+        }
+    }
+    disc(mut c, hub.x, hub.y, 25.0, surface())
+    disc(mut c, hub.x, hub.y, 23.0, overlay())
+    c.arc(hub, 23.0, 0.0, PI * 2.0, pen(1.4, fade(foam(), 0.5)))
+    paint_icon(.Headphones, mut c, hub.x, hub.y, 1.15, ink())
+}
+
+/// An on/off switch, `on` from 0 to 1.
+pub fn paint_switch(on: f32, color: ui.Color, mut c: ui.canvas.Ctx) {
+    let y: f32 = 10.0
+    c.line(pt(10.0, y), pt(26.0, y), pen(19.0, mix(overlay(), color, on)))
+    disc(mut c, 10.0 + 16.0 * ui.clamp01(on), y, 7.0, mix(subtle(), base(), on))
+}
