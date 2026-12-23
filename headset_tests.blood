@@ -93,6 +93,8 @@ test "finds the headset and builds its socket address" {
     let .Some(text) = sennctl.rfcomm.find_address(listing) else { assert false; return }
     let .Some(bytes) = sennctl.rfcomm.parse_address(text) else { assert false; return }
     assert sennctl.rfcomm.socket_address(bytes, 12) == b"\x1F\x00\x0F\xEE\xDD\xCC\xBB\xAA\x0C\x00"
+    let coloured = "\x1B[1;30mDevice 11:22:33:44:55:66 MOMENTUM 5\x1B[0m\n"
+    assert sennctl.rfcomm.find_address(coloured) == .Some("11:22:33:44:55:66")
     assert sennctl.rfcomm.parse_address("AA:BB:CC:DD:EE") is .None
     assert sennctl.rfcomm.parse_address("AA:BB:CC:DD:EE:GG") is .None
 }

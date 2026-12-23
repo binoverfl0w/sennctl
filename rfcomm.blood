@@ -59,10 +59,12 @@ priv fn hex_digit(c: u8) -> Option<u8> {
 
 /// The address of the MOMENTUM 5 in the output of `bluetoothctl devices`.
 pub fn find_address(listing: str) -> Option<str> {
+    // `bluetoothctl` may wrap fields in ANSI colour codes, so find the address by its shape
+    // rather than by column position.
     for line in listing.lines() {
-        let words = line.trim().split(" ")
-        if words.len() >= 3 && words[0] == "Device" && line.contains("MOMENTUM 5") {
-            return .Some(words[1].clone())
+        if !line.contains("MOMENTUM 5") { continue }
+        for word in line.trim().split(" ") {
+            if parse_address(word) is .Some { return .Some(word.clone()) }
         }
     }
     .None
