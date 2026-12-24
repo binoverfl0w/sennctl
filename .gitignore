@@ -1,5 +1,0 @@
-.blood/
-*.o
-/senn-popup
-/.senn-popup.new
-/pkg/ui/linux/third_party/wgpu/
