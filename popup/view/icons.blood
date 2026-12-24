@@ -1,5 +1,5 @@
 /// Small line drawings, each on a 24 by 24 point sheet with its middle at 0, 0.
-namespace senn
+namespace popup
 
 @derive(Copy, Eq, Show)
 pub enum Icon {

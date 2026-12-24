@@ -85,16 +85,18 @@ be this computer. The terminal interface therefore asks twice.
 
 ## Files
 
-| File | What it does |
+| Path | What it does |
 |---|---|
-| `gaia.blood` | Packet format, and the list of commands that are never sent |
-| `rfcomm.blood`, `link.blood` | Bluetooth socket, and the connection as the rest sees it |
-| `headset.blood` | Reading and changing settings |
-| `presets.blood`, `learn.blood` | Saved equalizer curves, and collecting them from the phone app |
-| `serve.blood` | JSON for other programs |
-| `cli.blood`, `ui.blood`, `main.blood` | Command line, terminal interface and headset task, entry point |
-| `bar.blood`, `share.blood` | The Waybar line, and the reading it shares with the other programs |
-| `fake.blood` | Simulated headset for tests and `--demo` |
+| `protocol/` | What both programs share: the headphones' state, the changes that can be asked for, the JSON lines |
+| `sennctl/device/` | The headphones: packets and the list of commands that are never sent (`gaia`), the Bluetooth socket (`rfcomm`), the connection as the rest sees it (`link`), reading and changing settings (`headset`), a simulated headset for tests and `--demo` (`fake`) |
+| `sennctl/session/` | The task that keeps the connection for the terminal interface and `serve` |
+| `sennctl/commands/` | The command line: parsing (`cli`), carrying out (`run`), printing (`text`), collecting curves from the phone app (`learn`) |
+| `sennctl/ui/` | The terminal interface |
+| `sennctl/waybar/` | The Waybar line, and the reading it shares with the other programs |
+| `sennctl/serve.blood` | JSON for other programs |
+| `sennctl/presets.blood` | Saved equalizer curves |
+| `popup/` | The popup |
+| `examples/` | Settings and styles for Waybar and Hyprland |
 
 The popup's files are in [its README](popup/README.md#files). `pkg/` holds copies of Blood's packages;
 `pkg/README.md` says why.

@@ -1,5 +1,5 @@
 /// The popup's layout: the listener above, and a sheet with one page at a time below.
-namespace senn
+namespace popup
 
 pub const WIDTH: f32 = 420.0
 pub const HEIGHT: f32 = 664.0

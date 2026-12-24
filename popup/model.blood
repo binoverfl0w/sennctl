@@ -1,5 +1,5 @@
 /// What the popup shows and how it answers to clicks and drags. No drawing and no I/O here.
-namespace senn
+namespace popup
 
 /// The popup closes this long after another window takes over, so brushing past its edge is harmless.
 pub const LINGER_NS: u64 = 1_500_000_000

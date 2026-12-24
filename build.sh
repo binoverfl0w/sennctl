@@ -32,7 +32,7 @@ mkdir -p bin
 for program in ${programs:-sennctl}; do
     case $program in
         sennctl) entry=sennctl.main ;;
-        senn-popup) entry=senn.main; fetch_wgpu ;;
+        senn-popup) entry=popup.main; fetch_wgpu ;;
     esac
     # Built aside and moved in, so a running copy is not disturbed.
     blood build "$entry" -o "bin/.$program.new"

@@ -1,6 +1,6 @@
 /// What this computer is playing to the headphones, as five loudness levels fifty times a second.
 /// The sound itself is thrown away as soon as it is measured.
-namespace senn
+namespace popup
 
 const RATE: u64 = 16_000
 /// Samples in one measurement: 20 ms.

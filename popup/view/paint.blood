@@ -1,5 +1,5 @@
 /// The three pictures: the listener in the noise, the level track, and the equalizer curve.
-namespace senn
+namespace popup
 
 // Rosé Pine, the colours of the bar.
 pub fn base() -> ui.Color { ui.Color.from_rgb(0x191724, 1.0) }

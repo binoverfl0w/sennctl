@@ -1,11 +1,11 @@
-namespace senn.talk_tests
+namespace popup.client_tests
 
 test "lines are put together again, however they were cut up" {
     let bytes = std.bytes.Bytes.new()
     bytes.push_str("one\ntw")
-    assert senn.take_lines(mut bytes) == [b"one"]
+    assert popup.take_lines(mut bytes) == [b"one"]
     bytes.push_str("o\n\nthr")
-    assert senn.take_lines(mut bytes) == [b"two", []]
+    assert popup.take_lines(mut bytes) == [b"two", []]
     assert bytes.len() == 3
 }
 
@@ -18,7 +18,7 @@ priv fn session(program: str, move wanted: Vec<protocol.Change>) -> Vec<protocol
     for c in wanted { let _ = changes.try_send(c.clone()) }
     let out: Vec<protocol.News> = []
     scope {
-        let worker = fork { senn.talk(program, true, changes, news, sinks) }
+        let worker = fork { popup.talk(program, true, changes, news, sinks) }
         // Until everything is confirmed or something is wrong, 10 seconds at most.
         for turn in 0..100 {
             let enough = false

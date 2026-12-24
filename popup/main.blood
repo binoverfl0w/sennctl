@@ -1,4 +1,4 @@
-namespace senn
+namespace popup
 
 /// The window class Hyprland sees is this in lower case with dashes: `senn-popup`.
 pub const TITLE: str = "senn popup"

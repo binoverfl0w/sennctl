@@ -1,8 +1,8 @@
 /// The popup under the bar. It knows the headphones only through `sennctl serve`.
 Package {
-    name: "senn"
+    name: "popup"
     version: "0.1.2"
-    entry: "senn.main"
+    entry: "popup.main"
     ffi: Ffi { symbols: [] }
     deps: [
         Dep { name: "protocol" }

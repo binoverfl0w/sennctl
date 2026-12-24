@@ -22,7 +22,13 @@ You need:
   waves only drift
 - a [Nerd Font](https://www.nerdfonts.com) for the headphone icon in the bar
 
-Building it takes [Blood](https://github.com/anomalyco/blood#install) 0.0.19 in `~/.blood/bin` or on the path, Clang 19
+Download `senn-popup-VERSION-linux-x86_64.tar.gz` from the
+[latest release](https://github.com/binoverfl0w/sennctl/releases/latest) if your system is from 2024 or later (glibc
+2.38), or build it. The program goes into `~/.local/bin`, like `sennctl`; the files for the bar are beside it.
+
+### From source
+
+This takes [Blood](https://github.com/anomalyco/blood#install) 0.0.19 in `~/.blood/bin` or on the path, Clang 19
 or newer, `curl`, `unzip`, and the development files of Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig.
 On Arch: `clang curl unzip wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig`. On Ubuntu 24.04:
 `.github/install-libraries.sh`.
@@ -34,7 +40,9 @@ cd sennctl
 senn-popup --demo                          # simulated headphones
 ```
 
-Then copy from `examples/`:
+### In the bar
+
+Copy from `examples/`, or from the download:
 
 - `waybar.jsonc` into the Waybar settings, and `"custom/senn"` into one of the lists of modules
 - `style.css` into its styles; the colours and animations are names from a theme, so use your own
@@ -61,9 +69,9 @@ It closes by itself 1.5 seconds after another window takes the focus.
 
 | File | What it does |
 |---|---|
-| `talk.blood` | Runs `sennctl` and passes lines both ways |
+| `client.blood` | Runs `sennctl serve` and passes lines both ways |
 | `model.blood` | What is shown, and what clicks and drags do |
-| `draw.blood`, `paint.blood`, `icons.blood` | Layout and pictures |
+| `view/` | Layout and pictures |
 | `sound.blood` | The music in the waves |
 | `main.blood` | The window |
 

@@ -1,4 +1,4 @@
-namespace senn
+namespace popup
 
 /// A tone as 16-bit samples.
 priv fn tone(hz: f32, loud: f32, samples: u64) -> Vec<u8> {

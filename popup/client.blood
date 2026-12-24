@@ -1,5 +1,5 @@
 /// Runs `sennctl serve` for as long as the popup is open, on a task of its own.
-namespace senn
+namespace popup
 
 /// How long to wait for lines before looking for new changes to send: well under what a hand notices.
 const TURN_NS: u64 = 12_000_000
