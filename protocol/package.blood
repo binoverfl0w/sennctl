@@ -1,5 +1,5 @@
 /// What `sennctl` and the programs that control the headphones through it have in common. No I/O here.
 Package {
     name: "protocol"
-    version: "0.1.2"
+    version: "0.2.0"
 }
