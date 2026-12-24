@@ -1,7 +1,10 @@
 # sennctl
 
-Controls Sennheiser MOMENTUM 5 headphones from the Linux terminal: noise control, equalizer, settings and connected
-devices. Written in [Blood](https://github.com/anomalyco/blood).
+Controls Sennheiser MOMENTUM 5 headphones from Linux: noise control, equalizer, settings and connected devices.
+Written in [Blood](https://github.com/anomalyco/blood). There are two programs:
+
+- `sennctl`, for the terminal, for scripts and for a line in Waybar
+- `senn-popup`, a window under the bar with the same controls: see [popup/README.md](popup/README.md)
 
 ![The terminal interface: settings and devices on the left, the equalizer on the right](screenshots/terminal.png)
 
@@ -9,6 +12,8 @@ devices. Written in [Blood](https://github.com/anomalyco/blood).
 > Unofficial, and not connected to Sennheiser.
 
 ## Install
+
+This is about `sennctl`; the popup needs it too, and has [its own steps](popup/README.md#install).
 
 You need a 64-bit x86 Linux from about 2022 or later (glibc 2.34), BlueZ with `bluetoothctl` (`bluez-utils` on Arch,
 `bluez` on Debian and Fedora), and the headphones paired.
@@ -32,7 +37,7 @@ or newer.
 ```sh
 git clone https://github.com/binoverfl0w/sennctl
 cd sennctl
-./build.sh --install    # links ~/.local/bin/sennctl to this folder
+./build.sh --install    # builds bin/sennctl and links ~/.local/bin/sennctl to it
 ```
 
 ## Use
@@ -47,10 +52,11 @@ sennctl --demo          # simulated headphones; works with every command
 
 ## Other programs
 
-They can control the headphones through `sennctl serve`, which speaks JSON: see [PROTOCOL.md](PROTOCOL.md).
-[senn-waybar](https://github.com/binoverfl0w/senn-waybar) is one, a popup for Waybar.
+They can control the headphones through `sennctl serve`, which speaks JSON: see
+[protocol/PROTOCOL.md](protocol/PROTOCOL.md). The popup is one of them.
 
-`sennctl bar` prints a line for a Waybar `custom` module whenever something changes. Its classes: `off`, `adaptive`,
+`sennctl bar` prints a line for a Waybar `custom` module whenever something changes; `examples/` has the settings
+and styles for it. Its classes: `off`, `adaptive`,
 `custom`, `low` (15% or less), `waiting` (connected, not read yet), `idle` (away, with empty text).
 
 The headphones accept one control connection at a time. Whichever program holds it leaves its readings in
@@ -90,7 +96,11 @@ be this computer. The terminal interface therefore asks twice.
 | `bar.blood`, `share.blood` | The Waybar line, and the reading it shares with the other programs |
 | `fake.blood` | Simulated headset for tests and `--demo` |
 
-Run `blood check` and `blood test` after edits.
+The popup's files are in [its README](popup/README.md#files). `pkg/` holds copies of Blood's packages;
+`pkg/README.md` says why.
+
+Run `blood check`, `./build.sh` and `blood test` after edits. One test runs `bin/sennctl` with simulated headphones, so
+that the two programs cannot drift apart unnoticed.
 
 ## Safety
 

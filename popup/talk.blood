@@ -1,0 +1,101 @@
+/// Runs `sennctl serve` for as long as the popup is open, on a task of its own.
+namespace senn
+
+/// How long to wait for lines before looking for new changes to send: well under what a hand notices.
+const TURN_NS: u64 = 12_000_000
+/// How long `sennctl` gets to finish the last changes when the popup closes.
+const FINISH_NS: u64 = 6_000_000_000
+/// Between tries, when it stopped or could not start.
+const AGAIN_NS: i64 = 100_000_000
+const AGAIN_TURNS: u64 = 20
+
+/// `$SENNCTL`, or the one in `~/.local/bin`, which bars often do not search, or any on the path.
+pub fn find_sennctl() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("SENNCTL") is .Some(p) && p != "" { return p }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let p = "$home/.local/bin/sennctl"
+        if try { let _ = std.sys.Fs.stat(p)?; true } catch { std.sys.IoError { .. } => false } { return p }
+    }
+    "sennctl"
+}
+
+/// Sends `changes` and reports `news` until `changes` closes, starting `sennctl` again when it stops.
+/// The headphones' output goes to `sinks`, for whoever listens to the music.
+pub fn talk(program: str, demo: bool, changes: std.sync.Channel<senn.headset.Change>, news: std.sync.Channel<senn.wire.News>, sinks: std.sync.Channel<str>)
+    needs { std.sys.Process, std.sys.Clock } {
+    // Each run counts its changes from 0, the popup counts all of them.
+    let sent: u64 = 0
+    while true {
+        let excused = false
+        let ok = try { session(program, demo, changes, news, sinks, mut sent, mut excused)?; true } catch { std.sys.IoError { .. } => false }
+        if changes.is_closed() { return }
+        if !excused { let _ = news.try_send(.Trouble { text: if ok { "sennctl stopped" } else { "cannot run sennctl: is it installed?" } }) }
+        for turn in 0..AGAIN_TURNS {
+            if changes.is_closed() { return }
+            std.sys.Clock.sleep(std.time.Duration { ns: AGAIN_NS })
+        }
+    }
+}
+
+priv fn session(
+    program: str, demo: bool, changes: std.sync.Channel<senn.headset.Change>, news: std.sync.Channel<senn.wire.News>, sinks: std.sync.Channel<str>,
+    mut sent: u64, mut excused: bool,
+) needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    // It ends when its input does, so it cannot outlive the popup, not even a killed one.
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: program.clone(), args: if demo { ["serve", "--demo"] } else { ["serve"] }
+        cwd: "", stdout: .Capture, stderr: .Null, timeout_ns: 0
+    }, options)?
+    let before = sent
+    let bytes = std.bytes.Bytes.new()
+    let broken = try {
+        while true {
+            // Asked first, so that nothing sent just before closing is lost.
+            let last = changes.is_closed()
+            while changes.try_recv() is .Ok(c) {
+                child.write_all(std.bytes.of_str(senn.wire.order(c)))?
+                sent += 1
+            }
+            if last {
+                child.close_stdin()
+                let _ = child.wait_within(FINISH_NS)?
+                break
+            }
+            let n = child.read_stdout_within(mut bytes, TURN_NS) catch {
+                std.sys.IoError { kind, .. } if kind is .TimedOut => 0
+                _ => ?
+            }
+            if n == 0 { if child.try_wait()? is .Some(_) { break } else { continue } }
+            for line in take_lines(mut bytes) {
+                match senn.wire.parse(line) {
+                    .None => {}
+                    .Some(.Hello { sink, presets }) => {
+                        let _ = sinks.try_send(sink.clone())
+                        let _ = news.try_send(.Hello { sink, presets })
+                    }
+                    .Some(.State { state, done }) => { excused = false; let _ = news.try_send(.State { state, done: before + done }) }
+                    .Some(.Trouble { text }) => { excused = true; let _ = news.try_send(.Trouble { text }) }
+                    .Some(.Stranger { protocol }) => {
+                        excused = true
+                        let _ = news.try_send(.Trouble { text: "sennctl speaks version $protocol: update the popup" })
+                    }
+                }
+            }
+        }
+        Option<std.sys.IoError>.None
+    } catch { e => .Some(e) }
+    child.abort()
+}
+
+/// Takes the finished lines out of `bytes` and leaves the rest.
+pub fn take_lines(mut bytes: std.bytes.Bytes) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let used: u64 = 0
+    let all = bytes.view_of()
+    for i in 0..all.len() {
+        if all[i] == '\n' { out.push(all[used..i].to_vec()); used = i + 1 }
+    }
+    bytes.consume(used)
+    out
+}

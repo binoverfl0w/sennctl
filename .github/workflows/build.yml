@@ -1,6 +1,6 @@
 name: Build
 
-# Checks every change. A version tag such as v0.1.1 also becomes a release with a ready-made program.
+# Checks every change. A version tag such as v0.1.1 also becomes a release with ready-made programs.
 on:
   push:
     branches: [main]
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  # So that the program also starts on older processors, and on systems with glibc 2.34 or 2.35.
+  # So that the programs also start on older processors, and on systems with glibc 2.34 or 2.35.
   BLOOD_CPU: generic
   BLOOD_NO_RELR: "1"
 
@@ -23,22 +23,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the tag is the version in package.blood
+      - name: Check that the tag is the version of both programs
         if: github.ref_type == 'tag'
         run: |
-          grep -qF "version: \"${GITHUB_REF_NAME#v}\"" package.blood
+          for package in sennctl popup; do grep -qF "version: \"${GITHUB_REF_NAME#v}\"" $package/package.blood; done
+      - run: .github/install-libraries.sh
+      - run: echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
       - run: .github/install-blood.sh
       - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: blood pkg fetch
       - run: blood check
+      - run: ./build.sh sennctl senn-popup
       - run: blood test
-      - run: ./build.sh
       - run: .github/package.sh
-      - name: Start it on other systems
+      - name: Start sennctl on other systems
         run: |
           for image in ubuntu:22.04 debian:12 rockylinux:9 fedora:latest; do
             echo "== $image"
-            docker run --rm -v "$PWD/sennctl:/sennctl:ro" "$image" /sennctl status --demo
+            docker run --rm -v "$PWD/bin/sennctl:/sennctl:ro" "$image" /sennctl status --demo
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,0 +1,107 @@
+/// The headphones as the popup sees them.
+namespace senn.headset
+
+pub const BANDS: u64 = 8
+/// Equalizer gains are tenths of a decibel here, at most 6 dB either way.
+pub const MAX_GAIN: i64 = 60
+pub const BAND_NAMES: [str; 8] = ["90", "325", "1.5k", "2.5k", "4.5k", "8k", "13k", "16k"]
+/// The settings with a place in the popup, by the names `sennctl` gives them.
+pub const SETTINGS: [str; 9] = [
+    "bass", "spatial", "head-tracking", "smart-pause", "transparency-pause", "touch", "auto-answer", "comfort-call", "battery-care",
+]
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Off, Adaptive, Custom }
+
+@derive(Copy, Eq, Show)
+pub enum Joined { Away, Connected, Playing }
+
+/// A phone or computer the headphones are paired with.
+@derive(Eq, Show)
+pub struct Device {
+    pub id: str
+    pub name: str
+    pub joined: Joined
+    /// The computer this program runs on.
+    pub here: bool
+}
+
+@derive(Eq, Show)
+pub struct State {
+    /// Whether `sennctl` changes settings on this model and firmware.
+    pub writable: bool = false
+    pub firmware: str = ""
+    pub battery: u64 = 0
+    pub charging: bool = false
+    pub worn: bool = false
+    pub codec: str = ""
+    pub mode: Mode = .Off
+    /// 0 is full noise cancelling, 50 neutral, 100 full transparency.
+    pub level: u64 = 0
+    pub wind: bool = false
+    /// In the order of `SETTINGS`; `None` when the headphones would not say. Empty until they are read.
+    pub on: Vec<Option<bool>> = []
+    pub gains: Vec<i64> = []
+    pub multipoint: Option<bool> = .None
+    pub devices: Vec<Device> = []
+}
+
+@derive(Eq, Show)
+pub struct Preset { pub name: str, pub gains: [i64; 8] }
+
+/// One thing the user asked for.
+@derive(Eq, Show)
+pub enum Change {
+    SetMode { mode: Mode }
+    SetLevel { level: u64 }
+    SetWind { on: bool }
+    SetSwitch { index: u64, on: bool }
+    SetGain { band: u64, gain: i64 }
+    SetMultipoint { on: bool }
+    SetDevice { id: str, on: bool }
+}
+
+pub fn State.device_at(s: State, id: str) -> Option<u64> {
+    for i in 0..s.devices.len() { if s.devices[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Whether one more device may connect.
+pub fn State.has_room(s: State) -> bool {
+    let used: u64 = 0
+    for d in s.devices { if !(d.joined is .Away) { used += 1 } }
+    used < (if s.multipoint == .Some(true) { 2 } else { 1 })
+}
+
+pub fn next_mode(m: Mode) -> Mode { match m { .Off => .Adaptive, .Adaptive => .Custom, .Custom => .Off } }
+
+pub fn describe_level(level: u64) -> str {
+    if level < 50 { "${(50 - level) * 2}% noise cancelling" }
+    else if level > 50 { "${(level - 50) * 2}% transparency" }
+    else { "neutral" }
+}
+
+/// `-3.5`, `+2.0`, `0.0`.
+pub fn show_gain(tenths: i64) -> str {
+    let size = if tenths < 0 { 0 - tenths } else { tenths }
+    let sign = if tenths < 0 { "-" } else if tenths > 0 { "+" } else { "" }
+    "$sign${size / 10}.${size % 10}"
+}
+
+/// The preset with exactly these gains.
+pub fn matching(list: [Preset], gains: [i64]) -> Option<u64> {
+    if gains.len() != BANDS { return .None }
+    for i in 0..list.len() {
+        let same = true
+        for b in 0..BANDS { if gains[b] != list[i].gains[b] { same = false } }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+/// At most `max` bytes, cut between letters.
+pub fn short(name: str, max: u64) -> str {
+    if name.len() <= max { return name.clone() }
+    let bytes = std.bytes.of_str(name)
+    "${std.text.from_utf8_lossy(bytes[0..std.text.floor_char_boundary(name, max - 1)])}…"
+}

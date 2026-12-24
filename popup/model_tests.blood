@@ -1,0 +1,204 @@
+/// Clicks and drags go through the real layout, so these also check that things are where they look.
+namespace senn.model_tests
+
+/// Printed by `sennctl serve --demo`.
+const HELLO: str = "{\"type\":\"hello\",\"protocol\":1,\"audio_sink\":\"\",\"presets\":[{\"name\":\"neutral\",\"eq_db\":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},{\"name\":\"audiophile\",\"eq_db\":[-3.5,-1.0,1.0,0.6,-1.0,-0.5,-0.5,3.0]},{\"name\":\"warm\",\"eq_db\":[2.5,1.5,0.0,0.0,-0.5,-1.0,-1.0,-1.0]},{\"name\":\"bright\",\"eq_db\":[-1.0,-0.5,0.0,0.5,1.5,2.0,2.5,2.0]},{\"name\":\"vocal\",\"eq_db\":[-2.0,-0.5,2.0,2.5,1.5,0.0,-0.5,-0.5]},{\"name\":\"vshape\",\"eq_db\":[3.0,1.0,-1.5,-1.0,0.5,2.0,2.5,2.0]}]}"
+const FIRST: str = "{\"type\":\"state\",\"done\":0,\"writable\":true,\"model\":\"M5AEBT Black\",\"firmware\":\"6.21.5\",\"battery\":50,\"charging\":true,\"worn\":true,\"codec\":\"aptX HD\",\"mode\":\"adaptive\",\"level\":0,\"wind\":false,\"settings\":{},\"eq_db\":[],\"multipoint\":null,\"devices\":[]}"
+const WHOLE: str = "{\"type\":\"state\",\"done\":0,\"writable\":true,\"model\":\"M5AEBT Black\",\"firmware\":\"6.21.5\",\"battery\":50,\"charging\":true,\"worn\":true,\"codec\":\"aptX HD\",\"mode\":\"adaptive\",\"level\":0,\"wind\":false,\"settings\":{\"bass\":false,\"spatial\":false,\"head-tracking\":false,\"smart-pause\":false,\"transparency-pause\":false,\"touch\":true,\"auto-answer\":false,\"comfort-call\":false,\"battery-care\":false},\"eq_db\":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],\"multipoint\":true,\"devices\":[{\"id\":\"02:00:00:00:00:00\",\"name\":\"desk\",\"connected\":true,\"playing\":true,\"this_computer\":true},{\"id\":\"02:00:00:00:00:01\",\"name\":\"phone\",\"connected\":true,\"playing\":false,\"this_computer\":false},{\"id\":\"02:00:00:00:00:02\",\"name\":\"tablet\",\"connected\":false,\"playing\":false,\"this_computer\":false}]}"
+
+priv struct Host { p: senn.Pop }
+
+impl ui.App<senn.Msg> for Host {
+    fn draw(h: Host, mut v: ui.View<senn.Msg>) { senn.draw(h.p, mut v) }
+    fn on(mut h: Host, m: senn.Msg, mut cmds: ui.Cmds<senn.Msg>) { let _ = senn.update(mut h.p, m, 0) }
+}
+
+priv fn told(line: str) -> senn.Pop {
+    let p = senn.Pop.new()
+    for l in [HELLO.clone(), line.clone()] { if senn.wire.parse(std.bytes.of_str(l)) is .Some(n) { senn.hear(mut p, n) } }
+    p
+}
+
+priv fn loaded() -> senn.Pop { told(WHOLE) }
+
+/// Settles the layout and any animation.
+priv fn settle(mut w: ui.Scene<senn.Msg>, mut h: Host, mut sh: ui.FakeShell) {
+    for i in 0..60 {
+        w.input(mut h, .Tick { now_ns: w.now_ns + 50_000_000 })
+        w.invalidate()
+        let _ = w.step(h, mut sh, ui.OutlineText {})
+    }
+}
+
+priv fn middle(w: ui.Scene<senn.Msg>, path: [str]) -> (f32, f32, ui.Rect) {
+    let id = ui.key(path[0])
+    for i in 1..path.len() { id = id.child(path[i]) }
+    let r = w.rect_of(id) ?? ui.Rect.zero()
+    (r.x + r.w * 0.5, r.y + r.h * 0.5, r)
+}
+
+test "clicking and dragging the real layout changes the right things" {
+    let h = Host { p: loaded() }
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<senn.Msg>(256, senn.WIDTH, senn.HEIGHT)
+    settle(mut w, mut h, mut sh)
+
+    let (x, y, _) = middle(w, ["root", "top", "modes", "mode", "custom"])
+    w.input(mut h, .Down { x, y })
+    w.input(mut h, .Up { x, y })
+    assert h.p.s.mode is .Custom
+    settle(mut w, mut h, mut sh)
+
+    let (_, ty, track) = middle(w, ["root", "top", "track"])
+    w.input(mut h, .Down { x: track.x + 40.0, y: ty })
+    w.input(mut h, .Move { x: track.x + track.w - 10.0, y: ty })
+    assert h.p.s.level == 100
+    // Past the end, and off the track: still the end.
+    w.input(mut h, .Move { x: track.x + track.w + 300.0, y: ty + 200.0 })
+    assert h.p.s.level == 100
+    w.input(mut h, .Up { x: track.x + track.w + 300.0, y: ty })
+    settle(mut w, mut h, mut sh)
+
+    let (_, _, eq) = middle(w, ["root", "sheet", "curve"])
+    let bx = eq.x + eq.w / 8.0 * 2.5
+    w.input(mut h, .Down { x: bx, y: eq.y + eq.h * 0.5 })
+    // The hand wanders into the next column; the band it took hold of keeps moving.
+    w.input(mut h, .Move { x: bx + 60.0, y: eq.y })
+    assert h.p.held == .Some(2)
+    assert h.p.s.gains[2] == 60 && h.p.s.gains[3] == 0
+    w.input(mut h, .Up { x: bx + 60.0, y: eq.y })
+    assert h.p.held is .None
+    settle(mut w, mut h, mut sh)
+
+    let (px, py, _) = middle(w, ["root", "sheet", "tiles", "warm"])
+    w.input(mut h, .Down { x: px, y: py })
+    w.input(mut h, .Up { x: px, y: py })
+    assert h.p.s.gains == [25, 15, 0, 0, -5, -10, -10, -10]
+    settle(mut w, mut h, mut sh)
+
+    let (sx, sy, _) = middle(w, ["root", "sheet", "tabs", "pages", "settings"])
+    w.input(mut h, .Down { x: sx, y: sy })
+    w.input(mut h, .Up { x: sx, y: sy })
+    settle(mut w, mut h, mut sh)
+    let (fx, fy, _) = middle(w, ["root", "sheet", "lower", "cell8", "switch"])
+    w.input(mut h, .Down { x: fx, y: fy })
+    w.input(mut h, .Up { x: fx, y: fy })
+    assert h.p.s.on[8] == .Some(true)
+    let _ = senn.update(mut h.p, .NextPage, 0)
+    assert h.p.page is .Devices
+    settle(mut w, mut h, mut sh)
+
+    let (mx, my, _) = middle(w, ["root", "sheet", "tabs", "multipoint"])
+    w.input(mut h, .Down { x: mx, y: my })
+    w.input(mut h, .Up { x: mx, y: my })
+    assert h.p.s.multipoint == .Some(true) && h.p.sure_until is .Some(_)
+
+    let (dx, dy, _) = middle(w, ["root", "sheet", "web", "nodes", "row", "node1", "disc"])
+    w.input(mut h, .Down { x: dx, y: dy })
+    w.input(mut h, .Up { x: dx, y: dy })
+    assert h.p.joining is .Some(_)
+
+    // Every page fits above the edge, and all of them are equally tall, so nothing jumps.
+    for page in [senn.Page.Sound, .Settings, .Devices] {
+        let _ = senn.update(mut h.p, .Show(page), 0)
+        settle(mut w, mut h, mut sh)
+        let (_, _, sheet) = middle(w, ["root", "sheet"])
+        assert (sheet.y + sheet.h - senn.HEIGHT).abs() < 1.0 && (sheet.h - senn.SHEET_H).abs() < 1.0
+        let (_, _, modes) = middle(w, ["root", "top", "modes"])
+        assert modes.y + modes.h <= sheet.y - 8.0
+    }
+}
+
+test "multipoint goes off only on the second click, within a few seconds" {
+    let p = loaded()
+    let _ = senn.update(mut p, .Multipoint, 1_000)
+    assert p.sent == 0
+    let _ = senn.update(mut p, .Tick, 1_000 + senn.SURE_NS)
+    let _ = senn.update(mut p, .Multipoint, 2_000 + senn.SURE_NS)
+    assert p.sent == 0
+    let _ = senn.update(mut p, .Multipoint, 3_000 + senn.SURE_NS)
+    assert p.outbox == [.SetMultipoint(false)]
+    // Turning it on drops nobody, so one click does.
+    let _ = senn.update(mut p, .Multipoint, 4_000 + senn.SURE_NS)
+    assert p.sent == 2
+}
+
+test "devices switch one at a time, and never this computer" {
+    let p = loaded()
+    assert senn.shown_devices(p.s) == [0, 1, 2]
+    let _ = senn.update(mut p, .Device(0), 0)
+    // Two are connected already, so the tablet has to wait.
+    let _ = senn.update(mut p, .Device(2), 0)
+    assert p.sent == 0
+    let _ = senn.update(mut p, .Device(1), 0)
+    assert p.sent == 1 && senn.devices_note(p) == "leaving phone"
+    let _ = senn.update(mut p, .Device(1), 0)
+    assert p.sent == 1
+    p.s.devices[1].joined = .Away
+    let _ = senn.update(mut p, .Tick, 1)
+    assert p.joining is .None && p.can_switch(2)
+    p.s.devices[1].joined = .Playing
+    assert !p.can_switch(1)
+}
+
+test "every chip has a name" {
+    assert senn.headset.SETTINGS.len() == 9
+    for i in 0..9 { assert senn.chip_label(i) != "" && senn.setting_note(i) != "" }
+}
+
+test "nothing is changed before the headset answers, or on untested firmware" {
+    let p = senn.Pop.new()
+    let _ = senn.update(mut p, .Level(10), 0)
+    assert p.sent == 0
+    let q = loaded()
+    q.s.writable = false
+    for m in [senn.Msg.Wind, .CycleMode, .Level(3), .Flip(0), .Gain { band: 0, gain: 10 }, .Preset(1), .Multipoint, .Device(1)] {
+        let _ = senn.update(mut q, m, 0)
+    }
+    assert q.sent == 0 && q.outbox.len() == 0
+}
+
+test "old news does not undo a newer wish" {
+    let p = loaded()
+    let old = p.s.clone()
+    let _ = senn.update(mut p, .Level(70), 0)
+    senn.hear(mut p, .State { state: old.clone(), done: 0 })
+    assert p.s.level == 70
+    senn.hear(mut p, .State { state: old, done: p.sent })
+    assert p.s.level == 0
+}
+
+test "it closes only after the focus has been gone a while" {
+    let p = loaded()
+    let _ = senn.update(mut p, .Focus { on: false }, 1_000)
+    assert !senn.update(mut p, .Tick, 1_000_000)
+    let _ = senn.update(mut p, .Focus { on: true }, 2_000_000)
+    assert !senn.update(mut p, .Tick, 9_000_000_000)
+    let _ = senn.update(mut p, .Focus { on: false }, 9_000_000_000)
+    assert senn.update(mut p, .Tick, 9_000_000_000 + senn.LINGER_NS)
+}
+
+test "positions map to values" {
+    assert senn.band_at(0.0) == 0 && senn.band_at(1.0) == 7 && senn.band_at(0.5) == 4
+    assert senn.gain_at(0.0, 0.12) == 60 && senn.gain_at(1.0, 0.12) == -60 && senn.gain_at(0.5, 0.12) == 0
+    assert senn.level_at(0.49) == 50 && senn.level_at(-3.0) == 0 && senn.level_at(0.7) == 70
+}
+
+test "the drawn curve goes through every band" {
+    let g: [f32; 8] = [60.0, -60.0, 10.0, 0.0, 35.0, -20.0, 5.0, 60.0]
+    for b in 0..8 {
+        let x = (b.to_f32() + 0.5) * senn.SCENE_W / 8.0
+        assert (senn.curve_at(g, x) - g[b]).abs() < 0.05
+    }
+}
+
+test "clicks are safe while only the first part has arrived" {
+    let h = Host { p: told(FIRST) }
+    assert h.p.live()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<senn.Msg>(256, senn.WIDTH, senn.HEIGHT)
+    settle(mut w, mut h, mut sh)
+    for m in [senn.Msg.Flip(4), .Gain { band: 3, gain: 20 }, .Preset(2), .Multipoint, .Device(0)] { let _ = senn.update(mut h.p, m, 0) }
+    assert h.p.sent == 0
+    settle(mut w, mut h, mut sh)
+}

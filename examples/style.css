@@ -1,0 +1,57 @@
+/* ── MOMENTUM 5: coloured by its noise-control mode ────────── */
+#custom-senn {
+    color: @iris;
+    font-size: 12px;
+    background: alpha(@iris, 0.1);
+    border: 1px solid alpha(@iris, 0.2);
+    border-radius: 8px;
+    padding: 3px 10px;
+    margin: 5px 2px 5px 8px;
+    transition: all 0.25s ease;
+    animation: peek-in 0.4s ease-out;
+}
+
+#custom-senn:hover {
+    background: alpha(@iris, 0.22);
+    border-color: alpha(@iris, 0.45);
+    box-shadow: 0 0 12px alpha(@iris, 0.25);
+}
+
+#custom-senn.custom {
+    color: @foam;
+    background: alpha(@foam, 0.1);
+    border-color: alpha(@foam, 0.2);
+}
+
+#custom-senn.custom:hover {
+    background: alpha(@foam, 0.22);
+    border-color: alpha(@foam, 0.45);
+    box-shadow: 0 0 12px alpha(@foam, 0.25);
+}
+
+#custom-senn.off,
+#custom-senn.waiting {
+    color: @subtle;
+    background: alpha(@muted, 0.1);
+    border-color: alpha(@muted, 0.2);
+}
+
+#custom-senn.low {
+    color: @love;
+    background: alpha(@love, 0.12);
+    border-color: alpha(@love, 0.3);
+    animation: temp-critical 0.8s ease-in-out infinite alternate;
+}
+
+/* Gone while the headphones are away (see the note at #custom-fullscreentabs). */
+#custom-senn.idle {
+    opacity: 0;
+    font-size: 0;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+    animation: none;
+}
+

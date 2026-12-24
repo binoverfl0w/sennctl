@@ -1,0 +1,12 @@
+/// The popup under the bar. It knows the headphones only through `sennctl serve`.
+Package {
+    name: "senn"
+    version: "0.1.2"
+    entry: "senn.main"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+    ]
+}
