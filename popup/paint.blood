@@ -267,7 +267,7 @@ priv fn band_x(band: f32) -> f32 { (band + 0.5) * SCENE_W / 8.0 }
 /// Tenths of a decibel to a height.
 priv fn gain_y(gain: f32) -> f32 {
     let inner = EQ_H * (1.0 - 2.0 * EQ_MARGIN)
-    EQ_H * 0.5 - gain / senn.headset.MAX_GAIN.to_f32() * inner * 0.5
+    EQ_H * 0.5 - gain / protocol.MAX_GAIN.to_f32() * inner * 0.5
 }
 
 /// A smooth line through all bands (Catmull-Rom), flat beyond the first and last.

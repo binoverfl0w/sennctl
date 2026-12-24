@@ -27,7 +27,7 @@ pub fn presence(info: str) -> Option<Presence> {
     .Some(.Here { battery: .None })
 }
 
-priv fn look(address: sennctl.rfcomm.Address) -> Option<Presence> needs { std.sys.Process } {
+priv fn look(address: protocol.Address) -> Option<Presence> needs { std.sys.Process } {
     try {
         let r = std.sys.Process.run_status(std.sys.Command {
             program: "bluetoothctl", args: ["info", address.show()], cwd: "", stdout: .Capture, stderr: .Null,
@@ -37,10 +37,10 @@ priv fn look(address: sennctl.rfcomm.Address) -> Option<Presence> needs { std.sy
     } catch { std.sys.IoError { .. } => .None }
 }
 
-priv fn read(address: sennctl.rfcomm.Address) -> Option<str> needs { sennctl.rfcomm.BtSys, std.os.Libc, std.sys.Clock } {
+priv fn read(address: protocol.Address) -> Option<str> needs { sennctl.rfcomm.BtSys, std.os.Libc, std.sys.Clock } {
     provide { sennctl.rfcomm.Live(address) } {
         try {
-            let s = sennctl.headset.State {}
+            let s = protocol.State {}
             sennctl.headset.read_live(mut s)?
             Option<str>.Some(sennctl.cli.status_waybar(s))
         } catch { _ => .None }
@@ -48,7 +48,7 @@ priv fn read(address: sennctl.rfcomm.Address) -> Option<str> needs { sennctl.rfc
 }
 
 /// Prints until the reader goes away.
-pub fn watch(address: sennctl.rfcomm.Address) needs {
+pub fn watch(address: protocol.Address) needs {
     sennctl.rfcomm.BtSys, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio,
 } fails { std.sys.IoError } {
     let shared = sennctl.share.path()

@@ -9,8 +9,8 @@ const FRAME_NS: i64 = 16_000_000
 pub fn open(program: str, demo: bool) -> u8 needs {
     ui.WindowHost, std.tasks.Tasks, std.sys.Clock, std.sys.Process,
 } {
-    let changes = std.sync.Channel.unbounded<senn.headset.Change>()
-    let news = std.sync.Channel.unbounded<senn.wire.News>()
+    let changes = std.sync.Channel.unbounded<protocol.Change>()
+    let news = std.sync.Channel.unbounded<protocol.News>()
     let sinks = std.sync.Channel.unbounded<str>()
     let levels = std.sync.Channel.unbounded<Levels>()
     let code = scope {
@@ -30,7 +30,7 @@ pub fn open(program: str, demo: bool) -> u8 needs {
     code
 }
 
-priv fn show(changes: std.sync.Channel<senn.headset.Change>, news: std.sync.Channel<senn.wire.News>, levels: std.sync.Channel<Levels>) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+priv fn show(changes: std.sync.Channel<protocol.Change>, news: std.sync.Channel<protocol.News>, levels: std.sync.Channel<Levels>) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let p = Pop.new()

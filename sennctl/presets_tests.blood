@@ -13,8 +13,8 @@ test "saved curves read back, replace built-in ones, and leave the rest of the f
     let .Some(warm) = find(list, "warm") else { assert false; return }
     assert list[warm].gains[0] == 5
     assert find(list, "flat") == find(list, "neutral")
-    assert matching(list, [-35, -10, 10, 6, -10, -5, -5, 30]) == find(list, "audiophile")
-    assert matching(list, []) is .None
+    assert protocol.matching(list, [-35, -10, 10, 6, -10, -5, -5, 30]) == find(list, "audiophile")
+    assert protocol.matching(list, []) is .None
 }
 
 test "every app preset can be saved and no name breaks the file" {

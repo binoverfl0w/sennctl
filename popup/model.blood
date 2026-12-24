@@ -24,7 +24,7 @@ pub enum Msg {
     /// A new frame: time for animation and for news from the headset.
     Tick
     Focus { on: bool }
-    PickMode { mode: senn.headset.Mode }
+    PickMode { mode: protocol.Mode }
     CycleMode
     Level { level: u64 }
     Nudge { up: bool }
@@ -41,10 +41,10 @@ pub enum Msg {
 
 /// A device that was asked to connect or leave.
 @derive(Eq, Show)
-pub struct Joining { pub id: str, pub on: bool, pub until: u64 }
+pub struct Joining { pub address: protocol.Address, pub on: bool, pub until: u64 }
 
 pub struct Pop {
-    pub s: senn.headset.State
+    pub s: protocol.State
     pub loaded: bool = false
     pub page: Page = .Sound
     pub trouble: str = ""
@@ -52,21 +52,21 @@ pub struct Pop {
     pub held: Option<u64> = .None
     /// Set while another window has the focus: when to give up and close.
     pub leave_at: Option<u64> = .None
-    pub presets: Vec<senn.headset.Preset> = []
+    pub presets: Vec<protocol.Preset> = []
     /// Set after the first click on Multipoint: until when a second one turns it off.
     pub sure_until: Option<u64> = .None
     pub joining: Option<Joining> = .None
     pub music: Music = Music {}
     /// Changes handed to the headset task so far, and those not handed over yet.
     pub sent: u64 = 0
-    pub outbox: Vec<senn.headset.Change> = []
+    pub outbox: Vec<protocol.Change> = []
 }
 
-pub fn Pop.new() -> Pop { Pop { s: senn.headset.State {} } }
+pub fn Pop.new() -> Pop { Pop { s: protocol.State {} } }
 
 pub fn Pop.live(p: Pop) -> bool { p.loaded && p.s.writable }
 
-priv fn want(mut p: Pop, move c: senn.headset.Change) {
+priv fn want(mut p: Pop, move c: protocol.Change) {
     p.outbox.push(move c)
     p.sent += 1
 }
@@ -82,7 +82,7 @@ priv fn set_level(mut p: Pop, level: u64) {
 
 priv fn set_gain(mut p: Pop, band: u64, gain: i64) {
     if band >= p.s.gains.len() { return }
-    let g = std.num.clamp(gain, 0 - senn.headset.MAX_GAIN, senn.headset.MAX_GAIN)
+    let g = std.num.clamp(gain, 0 - protocol.MAX_GAIN, protocol.MAX_GAIN)
     if p.s.gains[band] == g { return }
     p.s.gains[band] = g
     want(mut p, .SetGain { band, gain: g })
@@ -113,7 +113,7 @@ pub fn update(mut p: Pop, m: Msg, now_ns: u64) -> bool {
     match m {
         .PickMode(mode) => if p.s.mode != mode { p.s.mode = mode; want(mut p, .SetMode(mode)) },
         .CycleMode => {
-            let mode = senn.headset.next_mode(p.s.mode)
+            let mode = protocol.next_mode(p.s.mode)
             p.s.mode = mode
             want(mut p, .SetMode(mode))
         }
@@ -131,7 +131,7 @@ pub fn update(mut p: Pop, m: Msg, now_ns: u64) -> bool {
         .Preset(index) => {
             if index < p.presets.len() {
                 let gains = p.presets[index].gains
-                for band in 0..senn.headset.BANDS { set_gain(mut p, band, gains[band]) }
+                for band in 0..protocol.BANDS { set_gain(mut p, band, gains[band]) }
             }
         }
         .Multipoint => if p.s.multipoint is .Some(on) {
@@ -141,18 +141,18 @@ pub fn update(mut p: Pop, m: Msg, now_ns: u64) -> bool {
             want(mut p, .SetMultipoint(!on))
         },
         .Device(index) => if p.can_switch(index) {
-            let id = p.s.devices[index].id.clone()
+            let address = p.s.devices[index].address
             let on = p.s.devices[index].joined is .Away
-            p.joining = .Some(Joining { id: id.clone(), on, until: now_ns + JOIN_NS })
-            want(mut p, .SetDevice { id, on })
+            p.joining = .Some(Joining { address, on, until: now_ns + JOIN_NS })
+            want(mut p, .SetDevice { address, on })
         },
         _ => {}
     }
     false
 }
 
-priv fn arrived(s: senn.headset.State, j: Joining) -> bool {
-    let .Some(i) = s.device_at(j.id) else { return true }
+priv fn arrived(s: protocol.State, j: Joining) -> bool {
+    let .Some(i) = s.device_at(j.address) else { return true }
     j.on == !(s.devices[i].joined is .Away)
 }
 
@@ -165,7 +165,7 @@ pub fn Pop.can_switch(p: Pop, index: u64) -> bool {
 }
 
 /// The devices worth a chip: this computer, then whoever is connected, then the rest.
-pub fn shown_devices(s: senn.headset.State) -> Vec<u64> {
+pub fn shown_devices(s: protocol.State) -> Vec<u64> {
     let out: Vec<u64> = []
     for rank in 0..3 {
         for i in 0..s.devices.len() {
@@ -179,14 +179,14 @@ pub fn shown_devices(s: senn.headset.State) -> Vec<u64> {
 /// The line under the devices.
 pub fn devices_note(p: Pop) -> str {
     if p.sure_until is .Some(_) { return "one device will drop: click again" }
-    if p.joining is .Some(j) && p.s.device_at(j.id) is .Some(i) {
-        return "${if j.on { "connecting" } else { "leaving" }} ${senn.headset.short(p.s.devices[i].name, 16)}"
+    if p.joining is .Some(j) && p.s.device_at(j.address) is .Some(i) {
+        return "${if j.on { "connecting" } else { "leaving" }} ${protocol.short(p.s.devices[i].name, 16)}"
     }
     if p.s.devices.len() > DEVICES { "+${p.s.devices.len() - DEVICES} more" } else { "" }
 }
 
 /// Takes what `sennctl` reports. Older news would undo what the hand just did.
-pub fn hear(mut p: Pop, move m: senn.wire.News) {
+pub fn hear(mut p: Pop, move m: protocol.News) {
     match move m {
         .Hello { presets, .. } => p.presets = move presets
         .State { state, done } => if done == p.sent { p.s = move state; p.loaded = true; p.trouble = "" }
@@ -196,7 +196,7 @@ pub fn hear(mut p: Pop, move m: senn.wire.News) {
 }
 
 /// How much of the world gets through, 0 to 1. It drives every colour and wave of the scene.
-pub fn openness(s: senn.headset.State) -> f32 {
+pub fn openness(s: protocol.State) -> f32 {
     match s.mode {
         .Custom => s.level.to_f32() / 100.0,
         .Adaptive => 0.12,
@@ -224,11 +224,11 @@ pub fn detail(p: Pop) -> str {
     match p.s.mode {
         .Off => "noise control is off",
         .Adaptive => "noise cancelling adapts by itself",
-        .Custom => senn.headset.describe_level(p.s.level),
+        .Custom => protocol.describe_level(p.s.level),
     }
 }
 
-/// Names short enough to stand under an icon, in the order of `senn.headset.SETTINGS`.
+/// Names short enough to stand under an icon, in the order of `protocol.SETTINGS`.
 pub fn chip_label(index: u64) -> str {
     let names: [str; 9] = [
         "Bass", "Spatial", "Head track", "Auto pause", "Aware pause", "Touch", "Answer", "Comfort", "Battery",
@@ -261,14 +261,14 @@ pub fn device_hint(p: Pop, index: u64) -> str {
 
 /// The band whose column holds `ratio`, 0 at the left edge and 1 at the right.
 pub fn band_at(ratio: f32) -> u64 {
-    let n = senn.headset.BANDS
+    let n = protocol.BANDS
     std.num.min((ui.clamp01(ratio) * n.to_f32()).to_u64(), n - 1)
 }
 
 /// The gain at `ratio`, 0 at the top. `margin` is the share of the height kept free at each end.
 pub fn gain_at(ratio: f32, margin: f32) -> i64 {
     let inner = ui.clamp01((ratio - margin) / (1.0 - 2.0 * margin))
-    let steps = std.f32.round((1.0 - 2.0 * inner) * (senn.headset.MAX_GAIN / GAIN_STEP).to_f32())
+    let steps = std.f32.round((1.0 - 2.0 * inner) * (protocol.MAX_GAIN / GAIN_STEP).to_f32())
     steps.to_i64() * GAIN_STEP
 }
 

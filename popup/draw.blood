@@ -133,12 +133,12 @@ priv fn title_case(name: str) -> str {
 /// The band under the hand, the preset under the mouse, or the one in use.
 priv fn sound_title(mut v: ui.View<Msg>, p: Pop) -> str {
     if !p.loaded || p.s.gains.len() == 0 { return "" }
-    if p.held is .Some(b) && b < p.s.gains.len() { return "${senn.headset.BAND_NAMES[b]}Hz  ${senn.headset.show_gain(p.s.gains[b])} dB" }
+    if p.held is .Some(b) && b < p.s.gains.len() { return "${protocol.BAND_NAMES[b]}Hz  ${protocol.show_gain(p.s.gains[b])} dB" }
     for i in 0..p.presets.len() {
         let name = p.presets[i].name.clone()
         if over(mut v, ["sheet", "tiles", name.clone()]) { return title_case(name) }
     }
-    match senn.headset.matching(p.presets, p.s.gains) { .Some(i) => title_case(p.presets[i].name), .None => "Your own curve" }
+    match protocol.matching(p.presets, p.s.gains) { .Some(i) => title_case(p.presets[i].name), .None => "Your own curve" }
 }
 
 priv fn tabs(mut v: ui.View<Msg>, p: Pop) {
@@ -190,11 +190,11 @@ priv fn sound(mut v: ui.View<Msg>, p: Pop) {
     v.row("bands", ui.Box { h: .Fixed { pt: 14.0 } }) { mut v =>
         for b in 0..8 {
             v.row_ix(b, ui.Box { w: .Fixed { pt: SCENE_W / 8.0 }, h: .Hug, justify: .Center }) { mut v =>
-                say(mut v, "hz", senn.headset.BAND_NAMES[b], 9.5, false, if p.held == .Some(b) { ink() } else { muted() })
+                say(mut v, "hz", protocol.BAND_NAMES[b], 9.5, false, if p.held == .Some(b) { ink() } else { muted() })
             }
         }
     }
-    let now = senn.headset.matching(p.presets, p.s.gains)
+    let now = protocol.matching(p.presets, p.s.gains)
     let count = std.num.min(p.presets.len(), PRESETS)
     let w = (SCENE_W - 6.0 * (count - 1).to_f32()) / count.to_f32()
     v.row("tiles", ui.Box { h: .Fixed { pt: 40.0 }, gap: 6.0 }) { mut v =>
@@ -203,7 +203,7 @@ priv fn sound(mut v: ui.View<Msg>, p: Pop) {
 }
 
 /// A preset, shown as its curve.
-priv fn tile(mut v: ui.View<Msg>, preset: senn.headset.Preset, w: f32, lit: bool, ready: bool, msg: Msg) {
+priv fn tile(mut v: ui.View<Msg>, preset: protocol.Preset, w: f32, lit: bool, ready: bool, msg: Msg) {
     let st = v.style(ui.Style {
         radius: 11.0,
         bg: .Some(if lit { fade(rose(), 0.2) } else { fade(overlay(), 0.75) }),
@@ -252,7 +252,7 @@ priv fn devices(mut v: ui.View<Msg>, p: Pop) {
     for k in 0..shown.len() {
         let d = p.s.devices[shown[k]].clone()
         let on = v.spring("cord$k", if d.joined is .Away { 0.0 } else { 1.0 }, ui.motion.REFLOW)
-        let busy = if p.joining is .Some(j) { j.id == d.id } else { false }
+        let busy = if p.joining is .Some(j) { j.address == d.address } else { false }
         cords[k] = Cord { on: ui.clamp01(on), playing: d.joined is .Playing, busy }
         if p.sure_until is .None && p.joining is .None && over(mut v, ["sheet", "web", "nodes", "row", "node$k", "disc"]) { note = device_hint(p, shown[k]) }
     }
@@ -297,7 +297,7 @@ priv fn node(mut v: ui.View<Msg>, p: Pop, k: u64, i: u64) {
             if d.here { v.canvas("icon", ui.Size { w: 26.0, h: 26.0 }) { mut c, _ => paint_icon(.Screen, mut c, 13.0, 13.0, 1.0, tint) } }
             else { say(mut v, "letter", initial(d.name), 17.0, true, tint) }
         }
-        say(mut v, "name", senn.headset.short(d.name, 17), 11.0, on, if on { ink() } else { muted() })
+        say(mut v, "name", protocol.short(d.name, 17), 11.0, on, if on { ink() } else { muted() })
     }
 }
 

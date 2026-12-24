@@ -12,21 +12,15 @@ test "the bar knows whether the headphones are here" {
     assert sennctl.bar.presence("$head\tConnected: yes\n\tBattery Percentage: 0x3c (x)\n") == .Some(.Here { battery: .None })
 }
 
-test "an address reads back as it was written" {
-    let .Some(a) = sennctl.rfcomm.parse_address("0a:1B:ff:00:9C:d2") else { assert false; return }
-    assert a.show() == "0A:1B:FF:00:9C:D2"
-    assert sennctl.rfcomm.parse_address(a.show()) == .Some(a)
-}
-
 test "a reading is shared, and missing files are not a problem" {
     provide { std.sys.Host } {
         let file = "/tmp/sennctl-share-test-${std.sys.Clock.now()}.json"
         assert sennctl.share.get(file) is .None
-        sennctl.share.put(file, sennctl.headset.State { battery: 42 })
+        sennctl.share.put(file, protocol.State { battery: 42 })
         let .Some(line) = sennctl.share.get(file) else { assert false; return }
         assert line.contains("42%")
         std.sys.Fs.remove(file)?
-        sennctl.share.put("", sennctl.headset.State {})
+        sennctl.share.put("", protocol.State {})
         assert sennctl.share.get("") is .None
     }
 }

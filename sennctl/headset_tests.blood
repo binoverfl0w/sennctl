@@ -7,10 +7,10 @@ test "reads a recorded headset" {
         assert s.firmware == "6.21.5"
         assert s.battery == 50 && s.charging && s.worn
         assert s.mode == .Adaptive && s.level == 0 && !s.wind
-        assert s.writable()
-        assert s.on.len() == switches().len() && s.gains.len() == BANDS
+        assert s.writable
+        assert s.on.len() == switches().len() && s.gains.len() == protocol.BANDS
         // The headset says "not locked", the user reads "touch controls on".
-        assert s.on[switch_at("touch") ?? 0] == .Some(true)
+        assert s.on[protocol.setting_at("touch") ?? 0] == .Some(true)
     }
 }
 
@@ -26,7 +26,7 @@ test "changes stick and read back" {
         apply(mut s, .SetGain { band: 2, gain: -35 })?
         assert s.gains[2] == -35
         apply(mut s, .SetGain { band: 2, gain: 900 })?
-        assert s.gains[2] == MAX_GAIN
+        assert s.gains[2] == protocol.MAX_GAIN
         for i in 0..switches().len() {
             apply(mut s, .SetSwitch { index: i, on: true })?
             assert s.on[i] == .Some(true)
@@ -37,7 +37,7 @@ test "changes stick and read back" {
     }
 }
 
-priv fn refused(mut s: State, c: Change) -> Option<sennctl.link.Error> needs { sennctl.link.Link } {
+priv fn refused(mut s: protocol.State, c: protocol.Change) -> Option<sennctl.link.Error> needs { sennctl.link.Link } {
     try { apply(mut s, c)?; Option<sennctl.link.Error>.None } catch { e => .Some(e) }
 }
 
@@ -50,7 +50,7 @@ test "devices are read, connected and disconnected" {
         let (desk, phone, tablet) = (s.devices[0].address, s.devices[1].address, s.devices[2].address)
         assert refused(mut s, .SetDevice { address: desk, on: false }) == .Some(.ThisComputer)
         assert refused(mut s, .SetDevice { address: tablet, on: true }) == .Some(.Full)
-        assert refused(mut s, .SetDevice { address: [9, 9, 9, 9, 9, 9], on: true }) == .Some(.NoDevice)
+        assert refused(mut s, .SetDevice { address: protocol.Address { bytes: [9, 9, 9, 9, 9, 9] }, on: true }) == .Some(.NoDevice)
         apply(mut s, .SetDevice { address: phone, on: false })?
         assert s.devices[1].joined == .Away && s.has_room()
         apply(mut s, .SetDevice { address: tablet, on: true })?
@@ -64,7 +64,7 @@ test "devices are read, connected and disconnected" {
 test "other firmware is read only: nothing is written" {
     provide { sennctl.fake.Updated } {
         let s = read()?
-        assert !s.writable()
+        assert !s.writable
         let before = sennctl.fake.Control.sent().len()
         let refused = try { apply(mut s, .SetMode(.Off))?; false } catch {
             sennctl.link.Error.ReadOnly => true,
@@ -73,6 +73,12 @@ test "other firmware is read only: nothing is written" {
         assert refused
         assert sennctl.fake.Control.sent().len() == before
     }
+}
+
+test "every setting has its switch, in the shared order" {
+    let all = switches()
+    assert all.len() == protocol.SETTINGS.len()
+    for i in 0..all.len() { assert all[i].key == protocol.SETTINGS[i] }
 }
 
 test "no command this program uses is on the forbidden list" {
@@ -91,10 +97,10 @@ test "no command this program uses is on the forbidden list" {
 test "finds the headset and builds its socket address" {
     let listing = "Device 11:22:33:44:55:66 Some Mouse\nDevice AA:BB:CC:DD:EE:0F MOMENTUM 5\n"
     let .Some(text) = sennctl.rfcomm.find_address(listing) else { assert false; return }
-    let .Some(bytes) = sennctl.rfcomm.parse_address(text) else { assert false; return }
+    let .Some(bytes) = protocol.parse_address(text) else { assert false; return }
     assert sennctl.rfcomm.socket_address(bytes, 12) == b"\x1F\x00\x0F\xEE\xDD\xCC\xBB\xAA\x0C\x00"
     let coloured = "\x1B[1;30mDevice 11:22:33:44:55:66 MOMENTUM 5\x1B[0m\n"
     assert sennctl.rfcomm.find_address(coloured) == .Some("11:22:33:44:55:66")
-    assert sennctl.rfcomm.parse_address("AA:BB:CC:DD:EE") is .None
-    assert sennctl.rfcomm.parse_address("AA:BB:CC:DD:EE:GG") is .None
+    assert protocol.parse_address("AA:BB:CC:DD:EE") is .None
+    assert protocol.parse_address("AA:BB:CC:DD:EE:GG") is .None
 }

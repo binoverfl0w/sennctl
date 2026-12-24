@@ -5,6 +5,7 @@ Package {
     entry: "senn.main"
     ffi: Ffi { symbols: [] }
     deps: [
+        Dep { name: "protocol" }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
         Dep { name: "ui.tokens" }

@@ -1,11 +1,11 @@
-/// The headphones as the popup sees them.
-namespace senn.headset
+/// The headphones as every program here sees them.
+namespace protocol
 
 pub const BANDS: u64 = 8
-/// Equalizer gains are tenths of a decibel here, at most 6 dB either way.
+/// Equalizer gains are tenths of a decibel, at most 6 dB either way.
 pub const MAX_GAIN: i64 = 60
 pub const BAND_NAMES: [str; 8] = ["90", "325", "1.5k", "2.5k", "4.5k", "8k", "13k", "16k"]
-/// The settings with a place in the popup, by the names `sennctl` gives them.
+/// The on/off settings, by the names people type and programs send.
 pub const SETTINGS: [str; 9] = [
     "bass", "spatial", "head-tracking", "smart-pause", "transparency-pause", "touch", "auto-answer", "comfort-call", "battery-care",
 ]
@@ -13,24 +13,30 @@ pub const SETTINGS: [str; 9] = [
 @derive(Copy, Eq, Show)
 pub enum Mode { Off, Adaptive, Custom }
 
+pub fn Mode.name(m: Mode) -> str {
+    match m { .Off => "off", .Adaptive => "adaptive", .Custom => "custom" }
+}
+
 @derive(Copy, Eq, Show)
 pub enum Joined { Away, Connected, Playing }
 
 /// A phone or computer the headphones are paired with.
 @derive(Eq, Show)
 pub struct Device {
-    pub id: str
+    pub address: Address
     pub name: str
     pub joined: Joined
     /// The computer this program runs on.
     pub here: bool
 }
 
+/// Everything shown to the user.
 @derive(Eq, Show)
 pub struct State {
+    pub model: str = ""
+    pub firmware: str = ""
     /// Whether `sennctl` changes settings on this model and firmware.
     pub writable: bool = false
-    pub firmware: str = ""
     pub battery: u64 = 0
     pub charging: bool = false
     pub worn: bool = false
@@ -42,6 +48,7 @@ pub struct State {
     /// In the order of `SETTINGS`; `None` when the headphones would not say. Empty until they are read.
     pub on: Vec<Option<bool>> = []
     pub gains: Vec<i64> = []
+    /// `None` when the headphones would not say.
     pub multipoint: Option<bool> = .None
     pub devices: Vec<Device> = []
 }
@@ -50,19 +57,26 @@ pub struct State {
 pub struct Preset { pub name: str, pub gains: [i64; 8] }
 
 /// One thing the user asked for.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Change {
     SetMode { mode: Mode }
     SetLevel { level: u64 }
     SetWind { on: bool }
+    /// `index` is the place in `SETTINGS`.
     SetSwitch { index: u64, on: bool }
     SetGain { band: u64, gain: i64 }
+    /// Turning it off makes the headphones drop one of two connected devices, perhaps this computer.
     SetMultipoint { on: bool }
-    SetDevice { id: str, on: bool }
+    SetDevice { address: Address, on: bool }
 }
 
-pub fn State.device_at(s: State, id: str) -> Option<u64> {
-    for i in 0..s.devices.len() { if s.devices[i].id == id { return .Some(i) } }
+pub fn setting_at(name: str) -> Option<u64> {
+    for i in 0..SETTINGS.len() { if SETTINGS[i] == name { return .Some(i) } }
+    .None
+}
+
+pub fn State.device_at(s: State, address: Address) -> Option<u64> {
+    for i in 0..s.devices.len() { if s.devices[i].address == address { return .Some(i) } }
     .None
 }
 

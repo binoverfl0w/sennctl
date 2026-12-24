@@ -43,7 +43,7 @@ test "devices are picked by number, name or a part of it, and shown without addr
 
 test "gains print the way they parse" (seed: u64, mut t: std.Tape) {
     let g = t.pick(121).to_i64() - 60
-    assert parse_gain(show_gain(g))? == g
+    assert parse_gain(protocol.show_gain(g))? == g
 }
 
 test "status prints every setting, as text and as JSON" {

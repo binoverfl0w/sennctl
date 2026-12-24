@@ -1,7 +1,7 @@
 namespace sennctl
 
 /// Finds the paired headset's address.
-pub fn address() -> sennctl.rfcomm.Address needs { std.sys.Env, std.sys.Process } fails { sennctl.link.Error } {
+pub fn address() -> protocol.Address needs { std.sys.Env, std.sys.Process } fails { sennctl.link.Error } {
     let text = std.sys.Env.var("SENNCTL_ADDRESS") ?? {
         let out = try {
             std.sys.Process.run_status(std.sys.Command {
@@ -12,11 +12,11 @@ pub fn address() -> sennctl.rfcomm.Address needs { std.sys.Env, std.sys.Process 
         let .Some(found) = sennctl.rfcomm.find_address(out) else { fail .NotPaired }
         found
     }
-    let .Some(found) = sennctl.rfcomm.parse_address(text) else { fail .NotPaired }
+    let .Some(found) = protocol.parse_address(text) else { fail .NotPaired }
     found
 }
 
-priv fn apply_curve(mut s: sennctl.headset.State, gains: [i64]) needs { sennctl.link.Link } fails { sennctl.link.Error } {
+priv fn apply_curve(mut s: protocol.State, gains: [i64]) needs { sennctl.link.Link } fails { sennctl.link.Error } {
     for band in 0..gains.len() { sennctl.headset.apply(mut s, .SetGain { band, gain: gains[band] })? }
 }
 
@@ -36,7 +36,7 @@ pub fn run(c: sennctl.cli.Command, shared: str, presets: str) -> str
             .Json => "${sennctl.cli.status_json(s)}\n",
             .Waybar => "${sennctl.cli.status_waybar(s)}\n",
         },
-        .CycleMode => sennctl.headset.apply(mut s, .SetMode(sennctl.cli.next_mode(s.mode)))?,
+        .CycleMode => sennctl.headset.apply(mut s, .SetMode(protocol.next_mode(s.mode)))?,
         .Mode(mode) => sennctl.headset.apply(mut s, .SetMode(mode))?,
         .Level(level) => sennctl.headset.apply(mut s, .SetLevel(level))?,
         .Wind(flip) => sennctl.headset.apply(mut s, .SetWind(flip.of(s.wind)))?,

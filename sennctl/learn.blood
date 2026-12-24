@@ -34,10 +34,10 @@ priv fn wait(mut e: Ear) -> bool needs { sennctl.link.Link, std.sys.Clock } fail
 }
 
 /// Goes through the app's presets, then puts the user's own curve back.
-pub fn run(mut s: sennctl.headset.State, file: str) -> str
+pub fn run(mut s: protocol.State, file: str) -> str
     needs { sennctl.link.Link, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
     fails { sennctl.link.Error, sennctl.presets.NotSaved, std.sys.IoError } {
-    if !s.writable() { fail sennctl.link.Error.ReadOnly }
+    if !s.writable { fail sennctl.link.Error.ReadOnly }
     let mine = s.gains.clone()
     std.sys.Stdio.write_out("""
         Open the equalizer presets in Smart Control Plus, on a phone connected to the headphones.

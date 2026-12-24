@@ -15,7 +15,7 @@ impl ui.App<senn.Msg> for Host {
 
 priv fn told(line: str) -> senn.Pop {
     let p = senn.Pop.new()
-    for l in [HELLO.clone(), line.clone()] { if senn.wire.parse(std.bytes.of_str(l)) is .Some(n) { senn.hear(mut p, n) } }
+    for l in [HELLO.clone(), line.clone()] { if protocol.parse_news(std.bytes.of_str(l)) is .Some(n) { senn.hear(mut p, n) } }
     p
 }
 
@@ -142,7 +142,7 @@ test "devices switch one at a time, and never this computer" {
 }
 
 test "every chip has a name" {
-    assert senn.headset.SETTINGS.len() == 9
+    assert protocol.SETTINGS.len() == 9
     for i in 0..9 { assert senn.chip_label(i) != "" && senn.setting_note(i) != "" }
 }
 

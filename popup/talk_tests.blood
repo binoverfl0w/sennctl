@@ -9,35 +9,14 @@ test "lines are put together again, however they were cut up" {
     assert bytes.len() == 3
 }
 
-test "changes are written the way sennctl reads them" {
-    assert senn.wire.order(.SetMode(.Custom)) == "{\"set\":\"mode\",\"value\":\"custom\"}\n"
-    assert senn.wire.order(.SetSwitch { index: 1, on: true }) == "{\"set\":\"setting\",\"name\":\"spatial\",\"value\":true}\n"
-    assert senn.wire.order(.SetGain { band: 2, gain: -35 }) == "{\"set\":\"eq\",\"band\":2,\"value\":-3.5}\n"
-    assert senn.wire.order(.SetDevice { id: "a", on: false }) == "{\"set\":\"device\",\"id\":\"a\",\"value\":false}\n"
-}
-
-test "gains survive the trip through decibels" {
-    for step in 0..121 {
-        let tenths = step.to_i64() - 60
-        let line = "{\"type\":\"hello\",\"protocol\":1,\"audio_sink\":\"\",\"presets\":[{\"name\":\"x\",\"eq_db\":[${tenths.to_f64() / 10.0},0,0,0,0,0,0,0]}]}"
-        let .Some(.Hello { presets, .. }) = senn.wire.parse(std.bytes.of_str(line)) else { assert false; return }
-        assert presets[0].gains[0] == tenths
-    }
-}
-
-test "another version is named, and nonsense is ignored" {
-    assert senn.wire.parse(std.bytes.of_str("{\"type\":\"hello\",\"protocol\":2,\"all\":\"new\"}")) == .Some(.Stranger { protocol: 2 })
-    for line in ["", "nonsense", "{\"type\":\"weather\"}", "{\"type\":\"state\"}"] { assert senn.wire.parse(std.bytes.of_str(line)) is .None }
-}
-
 /// Runs `talk` with the changes already waiting, and returns all it reported.
-priv fn session(program: str, move wanted: Vec<senn.headset.Change>) -> Vec<senn.wire.News> needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock } {
-    let changes = std.sync.Channel.unbounded<senn.headset.Change>()
-    let news = std.sync.Channel.unbounded<senn.wire.News>()
+priv fn session(program: str, move wanted: Vec<protocol.Change>) -> Vec<protocol.News> needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock } {
+    let changes = std.sync.Channel.unbounded<protocol.Change>()
+    let news = std.sync.Channel.unbounded<protocol.News>()
     let sinks = std.sync.Channel.unbounded<str>()
     let count = wanted.len()
     for c in wanted { let _ = changes.try_send(c.clone()) }
-    let out: Vec<senn.wire.News> = []
+    let out: Vec<protocol.News> = []
     scope {
         let worker = fork { senn.talk(program, true, changes, news, sinks) }
         // Until everything is confirmed or something is wrong, 10 seconds at most.
@@ -65,7 +44,7 @@ test "the sennctl of this checkout understands every change" {
         let program = "bin/sennctl"
         let news = session(program, [
             .SetLevel(40), .SetWind(true), .SetSwitch { index: 8, on: true }, .SetGain { band: 7, gain: 25 },
-            .SetDevice { id: "02:00:00:00:00:01", on: false }, .SetMode(.Adaptive),
+            .SetDevice { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, on: false }, .SetMode(.Adaptive),
         ])
         assert news[0] is .Hello { .. }
         for n in news { assert !(n is .Trouble { .. }) }

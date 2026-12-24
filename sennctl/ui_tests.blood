@@ -19,7 +19,7 @@ test "the screen shows what the headset reports" {
         let text = screen(u, 120, 30)
         assert text.contains("MOMENTUM 5") && text.contains("50%") && text.contains("adaptive")
         for w in sennctl.headset.switches() { assert text.contains(w.label) }
-        for n in sennctl.headset.BAND_NAMES { assert text.contains(n) }
+        for n in protocol.BAND_NAMES { assert text.contains(n) }
     }
 }
 

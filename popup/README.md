@@ -61,9 +61,7 @@ It closes by itself 1.5 seconds after another window takes the focus.
 
 | File | What it does |
 |---|---|
-| `wire.blood` | The JSON lines of `sennctl serve`, version 1 |
 | `talk.blood` | Runs `sennctl` and passes lines both ways |
-| `headset.blood` | The headphones as the popup sees them |
 | `model.blood` | What is shown, and what clicks and drags do |
 | `draw.blood`, `paint.blood`, `icons.blood` | Layout and pictures |
 | `sound.blood` | The music in the waves |

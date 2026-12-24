@@ -23,10 +23,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the tag is the version of both programs
+      - name: Check that the tag is the version in every package
         if: github.ref_type == 'tag'
         run: |
-          for package in sennctl popup; do grep -qF "version: \"${GITHUB_REF_NAME#v}\"" $package/package.blood; done
+          for package in sennctl popup protocol; do grep -qF "version: \"${GITHUB_REF_NAME#v}\"" $package/package.blood; done
       - run: .github/install-libraries.sh
       - run: echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
       - run: .github/install-blood.sh

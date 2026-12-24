@@ -8,7 +8,7 @@ pub enum Icon {
     Screen, Moon, Waves, Headphones,
 }
 
-/// In the order of `senn.headset.SETTINGS`.
+/// In the order of `protocol.SETTINGS`.
 pub fn setting_icon(index: u64) -> Icon {
     let all: [Icon; 9] = [.Bass, .Spatial, .Head, .Pause, .AwarePause, .Touch, .Call, .Comfort, .Battery]
     if index < 9 { all[index] } else { .Nothing }

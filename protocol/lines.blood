@@ -1,0 +1,190 @@
+/// The lines `sennctl serve` prints and reads, for both ends. PROTOCOL.md describes them.
+namespace protocol
+
+/// Goes up when a program written for the older lines would misread the new ones.
+pub const VERSION: u64 = 1
+
+@derive(std.Json, Eq, Show)
+pub struct Curve { pub name: str, pub eq_db: Vec<f64> }
+
+@derive(std.Json, Eq, Show)
+pub struct Paired { pub id: str, pub name: str, pub connected: bool, pub playing: bool, pub this_computer: bool }
+
+/// What `sennctl` prints.
+@std.Json(tag: "type", rename_all: "snake_case")
+@derive(std.Json, Eq, Show)
+pub enum Line {
+    /// Always the first line.
+    Hello { protocol: u64, audio_sink: str, presets: Vec<Curve> }
+    /// `done` counts the lines handled so far, so the reader knows which of its wishes this includes.
+    State {
+        done: u64, writable: bool, model: str, firmware: str, battery: u64, charging: bool, worn: bool, codec: str,
+        mode: str, level: u64, wind: bool, settings: Map<str, bool>, eq_db: Vec<f64>,
+        multipoint: Option<bool>, devices: Vec<Paired>,
+    }
+    Trouble { done: u64, text: str }
+    /// A line that could not be understood; it counts as handled.
+    Rejected { text: str }
+}
+
+/// What `sennctl` reads.
+@std.Json(tag: "set", rename_all: "snake_case", deny_unknown_fields: true)
+@derive(std.Json, Eq, Show)
+pub enum Order {
+    Mode { value: str }
+    Level { value: u64 }
+    Wind { value: bool }
+    Setting { name: str, value: bool }
+    /// `band` counts from 0, the lowest; `value` is in decibels.
+    Eq { band: u64, value: f64 }
+    Multipoint { value: bool }
+    Device { id: str, value: bool }
+}
+
+/// An order that cannot be carried out, and why.
+@derive(Eq, Show)
+pub struct Invalid { pub message: str }
+
+// ---- decibels ----
+
+priv fn tenths(db: f64) -> i64 { (if db < 0.0 { db * 10.0 - 0.5 } else { db * 10.0 + 0.5 }).to_i64() }
+
+/// Decibels as a gain.
+pub fn gain_of(db: f64) -> i64 fails { Invalid } {
+    if !(db >= -6.0 && db <= 6.0) { fail Invalid { message: "$db dB is outside -6 to 6" } }
+    tenths(db)
+}
+
+pub fn decibels(gains: [i64]) -> Vec<f64> { [g.to_f64() / 10.0 for g in gains] }
+
+// ---- the end that has the headphones ----
+
+pub fn hello_line(sink: str, presets: [Preset]) -> Line {
+    let curves: Vec<Curve> = []
+    for p in presets { curves.push(Curve { name: p.name.clone(), eq_db: decibels(p.gains) }) }
+    .Hello { protocol: VERSION, audio_sink: sink.clone(), presets: move curves }
+}
+
+/// By name; settings the headphones would not report are left out.
+pub fn settings_of(s: State) -> Map<str, bool> {
+    let out: Map<str, bool> = Map.new()
+    for i in 0..SETTINGS.len() {
+        if (s.on.get_cloned(i) ?? .None) is .Some(v) { out.insert(SETTINGS[i].clone(), v) }
+    }
+    out
+}
+
+pub fn state_line(s: State, done: u64) -> Line {
+    let devices: Vec<Paired> = []
+    for d in s.devices {
+        devices.push(Paired {
+            id: d.address.show(), name: d.name.clone(),
+            connected: !(d.joined is .Away), playing: d.joined is .Playing, this_computer: d.here,
+        })
+    }
+    .State {
+        done, writable: s.writable, model: s.model.clone(), firmware: s.firmware.clone(), battery: s.battery,
+        charging: s.charging, worn: s.worn, codec: s.codec.clone(), mode: s.mode.name(),
+        level: s.level, wind: s.wind, settings: settings_of(s), eq_db: decibels(s.gains),
+        multipoint: s.multipoint, devices: move devices,
+    }
+}
+
+pub fn parse_order(line: str) -> Change fails { Invalid } {
+    let order = std.json.decode<Order>(line) catch { b => fail Invalid { message: b.format() } }
+    match order {
+        .Mode { value } => match value {
+            "off" => .SetMode(.Off), "adaptive" => .SetMode(.Adaptive), "custom" => .SetMode(.Custom),
+            _ => fail Invalid { message: "mode is off, adaptive or custom" },
+        },
+        .Level { value } => {
+            if value > 100 { fail Invalid { message: "level is a number from 0 to 100" } }
+            .SetLevel(value)
+        }
+        .Wind { value } => .SetWind(value),
+        .Setting { name, value } => {
+            let .Some(index) = setting_at(name) else { fail Invalid { message: "no setting is called '$name'" } }
+            .SetSwitch { index, on: value }
+        }
+        .Eq { band, value } => {
+            if band >= BANDS { fail Invalid { message: "band is a number from 0 to 7" } }
+            .SetGain { band, gain: gain_of(value)? }
+        }
+        .Multipoint { value } => .SetMultipoint(value),
+        .Device { id, value } => {
+            let .Some(address) = parse_address(id) else { fail Invalid { message: "not a device id" } }
+            .SetDevice { address, on: value }
+        }
+    }
+}
+
+// ---- the end that asks ----
+
+@derive(Eq, Show)
+pub enum News {
+    Hello { sink: str, presets: Vec<Preset> }
+    /// What the headphones hold after `done` changes in all.
+    State { state: State, done: u64 }
+    Trouble { text: str }
+    /// `sennctl` is newer or older than this program.
+    Stranger { protocol: u64 }
+}
+
+/// `None` for a line this version does not know.
+pub fn parse_news(line: [u8]) -> Option<News> {
+    let l = try { std.json.decode_bytes<Line>(line)? } catch { std.json.Bad { .. } => return newer(line) }
+    match move l {
+        .Hello { protocol, .. } if protocol != VERSION => .Some(.Stranger { protocol })
+        .Hello { audio_sink, presets, .. } => {
+            let list: Vec<Preset> = []
+            for p in presets {
+                if p.eq_db.len() != BANDS { continue }
+                let gains: [i64; 8] = [0; 8]
+                for b in 0..BANDS { gains[b] = tenths(p.eq_db[b]) }
+                list.push(Preset { name: p.name.clone(), gains })
+            }
+            .Some(.Hello { sink: audio_sink, presets: move list })
+        }
+        .State { done, writable, model, firmware, battery, charging, worn, codec, mode, level, wind, settings, eq_db, multipoint, devices } => {
+            let s = State { writable, model, firmware, battery, charging, worn, codec, level, wind, multipoint }
+            s.mode = match mode { "adaptive" => .Adaptive, "custom" => .Custom, _ => .Off }
+            // The first line of a session comes before the settings are read.
+            if eq_db.len() == BANDS {
+                for name in SETTINGS { s.on.push(settings.lookup(name)) }
+                for db in eq_db { s.gains.push(tenths(db)) }
+            }
+            for d in devices {
+                let .Some(address) = parse_address(d.id) else { continue }
+                let joined: Joined = if d.playing { .Playing } else if d.connected { .Connected } else { .Away }
+                s.devices.push(Device { address, name: d.name.clone(), joined, here: d.this_computer })
+            }
+            .Some(.State { state: move s, done })
+        }
+        .Trouble { text, .. } | .Rejected { text } => .Some(.Trouble { text })
+    }
+}
+
+@std.Json(tag: "type", rename_all: "snake_case")
+@derive(std.Json)
+enum Greeting { Hello { protocol: u64 } }
+
+/// A greeting of another version may have changed in every way but its number.
+priv fn newer(line: [u8]) -> Option<News> {
+    let g = try { std.json.decode_bytes<Greeting>(line)? } catch { std.json.Bad { .. } => return .None }
+    let .Hello { protocol } = g
+    if protocol == VERSION { .None } else { .Some(.Stranger { protocol }) }
+}
+
+/// The line that asks for `c`.
+pub fn order_line(c: Change) -> str {
+    let o: Order = match c {
+        .SetMode(mode) => .Mode { value: mode.name() }
+        .SetLevel(level) => .Level { value: level }
+        .SetWind(on) => .Wind { value: on }
+        .SetSwitch { index, on } => .Setting { name: SETTINGS[index].clone(), value: on }
+        .SetGain { band, gain } => .Eq { band, value: gain.to_f64() / 10.0 }
+        .SetMultipoint(on) => .Multipoint { value: on }
+        .SetDevice { address, on } => .Device { id: address.show(), value: on }
+    }
+    "${std.json.encode(o)}\n"
+}

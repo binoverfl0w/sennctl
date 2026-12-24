@@ -1,37 +1,15 @@
 namespace sennctl.serve
 
-priv fn why(line: str) -> str { try { let _ = parse(line)?; "" } catch { sennctl.cli.BadUsage { message } => message } }
-
-test "every order becomes the change it names" {
-    assert parse("{\"set\":\"mode\",\"value\":\"adaptive\"}")? == .SetMode(.Adaptive)
-    assert parse("{\"set\":\"level\",\"value\":40}")? == .SetLevel(40)
-    assert parse("{\"value\":true,\"set\":\"wind\"}")? == .SetWind(true)
-    assert parse("{\"set\":\"setting\",\"name\":\"spatial\",\"value\":false}")? == .SetSwitch { index: 1, on: false }
-    assert parse("{\"set\":\"eq\",\"band\":2,\"value\":-3.5}")? == .SetGain { band: 2, gain: -35 }
-    assert parse("{\"set\":\"multipoint\",\"value\":true}")? == .SetMultipoint(true)
-    assert parse("{\"set\":\"device\",\"id\":\"02:00:00:00:00:01\",\"value\":false}")? == .SetDevice { address: [2, 0, 0, 0, 0, 1], on: false }
-}
-
-test "nothing half-understood reaches the headset" {
-    for line in [
-        "", "level 40", "[]", "{}", "{\"set\":\"power\",\"value\":false}", "{\"set\":\"level\"}", "{\"set\":\"level\",\"value\":101}",
-        "{\"set\":\"level\",\"value\":-1}", "{\"set\":\"level\",\"value\":\"40\"}", "{\"set\":\"level\",\"value\":40,\"mode\":\"off\"}",
-        "{\"set\":\"mode\",\"value\":\"cycle\"}", "{\"set\":\"eq\",\"band\":8,\"value\":0}", "{\"set\":\"eq\",\"band\":0,\"value\":6.1}",
-        "{\"set\":\"setting\",\"name\":\"nope\",\"value\":true}", "{\"set\":\"device\",\"id\":\"phone\",\"value\":true}",
-        "{\"set\":\"wind\",\"value\":true} {\"set\":\"wind\",\"value\":false}",
-    ] { assert why(line) != "" }
-}
-
 test "a session: hello, what is there, what was changed, and the end of the input ends it" {
     provide { sennctl.fake.Headset, std.sys.Stdio.Capture, std.sys.SystemFs, std.tasks.PoolTasks, terminal.TermWakeSys } {
         std.sys.Stdio.CaptureControl.feed_text("{\"set\":\"level\",\"value\":40}\nnonsense\n\n{\"set\":\"eq\",\"band\":7,\"value\":2.5}\n")
         open("", "", "speaker")
-        let lines: Vec<Line> = []
+        let lines: Vec<protocol.Line> = []
         for text in std.sys.Stdio.CaptureControl.stdout_text()?.lines() {
-            if text != "" { lines.push(std.json.decode<Line>(text)?) }
+            if text != "" { lines.push(std.json.decode<protocol.Line>(text)?) }
         }
-        let .Hello { protocol, audio_sink, presets } = lines[0].clone() else { assert false; return }
-        assert protocol == PROTOCOL && audio_sink == "speaker" && presets[1].eq_db == [-3.5, -1.0, 1.0, 0.6, -1.0, -0.5, -0.5, 3.0]
+        let .Hello { protocol: version, audio_sink, presets } = lines[0].clone() else { assert false; return }
+        assert version == protocol.VERSION && audio_sink == "speaker" && presets[1].eq_db == [-3.5, -1.0, 1.0, 0.6, -1.0, -0.5, -0.5, 3.0]
         let refused: u64 = 0
         for l in lines { if l is .Rejected { .. } { refused += 1 } }
         assert refused == 1
@@ -46,7 +24,7 @@ test "without a headset it still says hello, and why" {
     provide { std.sys.Stdio.Capture } {
         give_up("none here")
         let lines = std.sys.Stdio.CaptureControl.stdout_text()?.lines()
-        assert std.json.decode<Line>(lines[0])? is .Hello { .. }
-        assert std.json.decode<Line>(lines[1])? == .Trouble { done: 0, text: "none here" }
+        assert std.json.decode<protocol.Line>(lines[0])? is .Hello { .. }
+        assert std.json.decode<protocol.Line>(lines[1])? == .Trouble { done: 0, text: "none here" }
     }
 }

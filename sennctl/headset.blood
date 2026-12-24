@@ -4,18 +4,6 @@ namespace sennctl.headset
 /// The only model and firmware these writes were checked on.
 pub const MODEL: str = "M5AEBT"
 pub const FIRMWARE: str = "6.21.5"
-pub const BANDS: u64 = 8
-/// Equalizer gains are tenths of a decibel, at most 6 dB either way.
-pub const MAX_GAIN: i64 = 60
-pub const BAND_NAMES: [str; 8] = ["90", "325", "1.5k", "2.5k", "4.5k", "8k", "13k", "16k"]
-
-@derive(Copy, Eq, Show)
-pub enum Mode { Off, Adaptive, Custom }
-
-pub fn Mode.name(m: Mode) -> str {
-    match m { .Off => "off", .Adaptive => "adaptive", .Custom => "custom" }
-}
-
 /// An on/off setting: one command reads it, another writes `[0]` or `[1]`.
 @derive(Eq, Show)
 pub struct Switch {
@@ -27,6 +15,7 @@ pub struct Switch {
     pub inverted: bool = false
 }
 
+/// In the order of `protocol.SETTINGS`.
 pub fn switches() -> Vec<Switch> {
     [
         Switch { key: "bass", label: "Bass boost", get: 0x1009, set: 0x1008 },
@@ -41,49 +30,7 @@ pub fn switches() -> Vec<Switch> {
     ]
 }
 
-pub fn switch_at(key: str) -> Option<u64> {
-    let all = switches()
-    for i in 0..all.len() { if all[i].key == key { return .Some(i) } }
-    .None
-}
-
-@derive(Copy, Eq, Show)
-pub enum Joined { Away, Connected, Playing }
-
-/// A phone or computer the headset is paired with.
-@derive(Eq, Show)
-pub struct Device {
-    pub address: [u8; 6]
-    pub name: str
-    pub joined: Joined
-    /// The computer this program runs on.
-    pub here: bool
-}
-
-/// Everything shown to the user, read in one go.
-@derive(Eq, Show)
-pub struct State {
-    pub model: str = ""
-    pub firmware: str = ""
-    pub battery: u64 = 0
-    pub charging: bool = false
-    pub worn: bool = false
-    pub codec: u8 = 0
-    pub mode: Mode = .Off
-    /// 0 is full noise cancelling, 50 neutral, 100 full transparency.
-    pub level: u64 = 0
-    pub wind: bool = false
-    /// In the order of `switches()`; `None` when the headset would not say.
-    pub on: Vec<Option<bool>> = []
-    pub gains: Vec<i64> = []
-    /// `None` when the headset would not say.
-    pub multipoint: Option<bool> = .None
-    pub devices: Vec<Device> = []
-}
-
-pub fn State.writable(s: State) -> bool { s.model.starts_with(MODEL) && s.firmware == FIRMWARE }
-
-pub fn codec_name(c: u8) -> str {
+priv fn codec_name(c: u8) -> str {
     match c {
         0 => "SBC", 1 => "AAC", 2 => "aptX", 3 => "aptX LL", 5 => "aptX HD", 8 => "aptX Adaptive",
         9 => "aptX Lossless", _ => "codec $c",
@@ -102,11 +49,11 @@ priv fn text_of(bytes: [u8]) -> str {
 }
 
 /// The bits that change on their own or from the headset's touch pad.
-pub fn read_live(mut s: State) needs { sennctl.link.Link } fails { sennctl.link.Error } {
+pub fn read_live(mut s: protocol.State) needs { sennctl.link.Link } fails { sennctl.link.Error } {
     s.battery = ask(0x0603, [], 1)?[0].to_u64()
     s.charging = ask(0x0602, [], 1)?[0] != 0
     s.worn = ask(0x0402, [], 1)?[0] == 3
-    s.codec = ask(0x0800, [], 1)?[0]
+    s.codec = codec_name(ask(0x0800, [], 1)?[0])
     let anc = ask(0x1A05, [], 1)?[0] == 1
     // Pairs of [what, state]: 1 is wind reduction, 3 adaptive noise cancelling.
     let pairs = ask(0x1A01, [], 2)?
@@ -121,7 +68,7 @@ pub fn read_live(mut s: State) needs { sennctl.link.Link } fails { sennctl.link.
     s.level = ask(0x1A03, [], 1)?[0].to_u64()
 }
 
-pub fn read_settings(mut s: State) needs { sennctl.link.Link } fails { sennctl.link.Error } {
+pub fn read_settings(mut s: protocol.State) needs { sennctl.link.Link } fails { sennctl.link.Error } {
     let on: Vec<Option<bool>> = []
     for w in switches() {
         // Some settings are refused in some states: show those as unknown, keep the rest.
@@ -138,17 +85,17 @@ pub fn read_settings(mut s: State) needs { sennctl.link.Link } fails { sennctl.l
 
 pub fn read_gains() -> Vec<i64> needs { sennctl.link.Link } fails { sennctl.link.Error } {
     let gains: Vec<i64> = []
-    for band in 0..BANDS { gains.push(ask(0x1002, [band.to_u8()], 1)?[0].to_i8().to_i64()) }
+    for band in 0..protocol.BANDS { gains.push(ask(0x1002, [band.to_u8()], 1)?[0].to_i8().to_i64()) }
     gains
 }
 
 /// Who is paired, who is connected, and whether two may be at once.
-pub fn read_devices(mut s: State) needs { sennctl.link.Link } fails { sennctl.link.Error } {
+pub fn read_devices(mut s: protocol.State) needs { sennctl.link.Link } fails { sennctl.link.Error } {
     let slots = try { Option<u8>.Some(ask(0x1409, [], 1)?[0]) } catch {
         sennctl.link.Error.Rejected { .. } => .None,
         _ => ?,
     }
-    let devices: Vec<Device> = []
+    let devices: Vec<protocol.Device> = []
     if slots is .Some(n) {
         let list = ask(0x140D, [], 1)?
         let count = list[0].to_u64()
@@ -163,53 +110,29 @@ pub fn read_devices(mut s: State) needs { sennctl.link.Link } fails { sennctl.li
             }
             // The address again, the state, three bytes nobody has explained, and the name.
             let card = ask(0x140E, address, 10)?
-            let joined: Joined = match card[6] { 2 => .Connected, 3 => .Playing, _ => .Away }
-            devices.push(Device { address, name: text_of(card.view_of()[10..]), joined, here })
+            let joined: protocol.Joined = match card[6] { 2 => .Connected, 3 => .Playing, _ => .Away }
+            devices.push(protocol.Device { address: protocol.Address { bytes: address }, name: text_of(card.view_of()[10..]), joined, here })
         }
         s.multipoint = .Some(n >= 2)
     } else { s.multipoint = .None }
     s.devices = move devices
 }
 
-pub fn State.device_at(s: State, address: [u8; 6]) -> Option<u64> {
-    for i in 0..s.devices.len() { if s.devices[i].address == address { return .Some(i) } }
-    .None
-}
-
-/// Whether one more device may connect.
-pub fn State.has_room(s: State) -> bool {
-    let used: u64 = 0
-    for d in s.devices { if !(d.joined is .Away) { used += 1 } }
-    used < (if s.multipoint == .Some(true) { 2 } else { 1 })
-}
-
 /// The quick part: which headset this is, and everything but its settings.
-pub fn read_first() -> State needs { sennctl.link.Link } fails { sennctl.link.Error } {
-    let s = State {}
+pub fn read_first() -> protocol.State needs { sennctl.link.Link } fails { sennctl.link.Error } {
+    let s = protocol.State {}
     s.model = text_of(ask(0x1206, [], 1)?)
     let v = ask(0x1201, [], 6)?
     s.firmware = "${v[0].to_u64() * 256 + v[1].to_u64()}.${v[2].to_u64() * 256 + v[3].to_u64()}.${v[4].to_u64() * 256 + v[5].to_u64()}"
+    s.writable = s.model.starts_with(MODEL) && s.firmware == FIRMWARE
     read_live(mut s)?
     s
 }
 
-pub fn read() -> State needs { sennctl.link.Link } fails { sennctl.link.Error } {
+pub fn read() -> protocol.State needs { sennctl.link.Link } fails { sennctl.link.Error } {
     let s = read_first()?
     read_settings(mut s)?
     s
-}
-
-/// One thing the user asked for.
-@derive(Copy, Eq, Show)
-pub enum Change {
-    SetMode { mode: Mode }
-    SetLevel { level: u64 }
-    SetWind { on: bool }
-    SetSwitch { index: u64, on: bool }
-    SetGain { band: u64, gain: i64 }
-    /// Turning it off makes the headset drop one of two connected devices, perhaps this computer.
-    SetMultipoint { on: bool }
-    SetDevice { address: [u8; 6], on: bool }
 }
 
 priv fn send(command: u16, payload: [u8]) needs { sennctl.link.Link } fails { sennctl.link.Error } {
@@ -217,8 +140,8 @@ priv fn send(command: u16, payload: [u8]) needs { sennctl.link.Link } fails { se
 }
 
 /// Makes the change, then reads back what the headset really did into `s`.
-pub fn apply(mut s: State, c: Change) needs { sennctl.link.Link } fails { sennctl.link.Error } {
-    if !s.writable() { fail .ReadOnly }
+pub fn apply(mut s: protocol.State, c: protocol.Change) needs { sennctl.link.Link } fails { sennctl.link.Error } {
+    if !s.writable { fail .ReadOnly }
     match c {
         .SetMode(mode) => {
             match mode {
@@ -243,8 +166,8 @@ pub fn apply(mut s: State, c: Change) needs { sennctl.link.Link } fails { sennct
             read_settings(mut s)?
         }
         .SetGain { band, gain } => {
-            if band >= BANDS { return }
-            let g = std.num.clamp(gain, 0 - MAX_GAIN, MAX_GAIN)
+            if band >= protocol.BANDS { return }
+            let g = std.num.clamp(gain, 0 - protocol.MAX_GAIN, protocol.MAX_GAIN)
             send(0x1001, [band.to_u8(), g.to_u8()])?
             s.gains[band] = ask(0x1002, [band.to_u8()], 1)?[0].to_i8().to_i64()
         }
@@ -257,7 +180,7 @@ pub fn apply(mut s: State, c: Change) needs { sennctl.link.Link } fails { sennct
             if on && !s.has_room() { fail .Full }
             if !on && s.devices[at].here { fail .ThisComputer }
             if !on && s.devices[at].joined is .Playing { fail .Playing }
-            send(if on { 0x140F } else { 0x1410 }, address)?
+            send(if on { 0x140F } else { 0x1410 }, address.bytes)?
             read_devices(mut s)?
         }
     }
@@ -266,7 +189,7 @@ pub fn apply(mut s: State, c: Change) needs { sennctl.link.Link } fails { sennct
 priv fn bit(on: bool) -> u8 { if on { 1 } else { 0 } }
 
 /// Connecting takes the headset a few seconds: waits until it has happened, or 10 seconds.
-pub fn await_device(mut s: State, address: [u8; 6], on: bool) -> bool needs { sennctl.link.Link, std.sys.Clock } fails { sennctl.link.Error } {
+pub fn await_device(mut s: protocol.State, address: protocol.Address, on: bool) -> bool needs { sennctl.link.Link, std.sys.Clock } fails { sennctl.link.Error } {
     for turn in 0..10 {
         read_devices(mut s)?
         let .Some(at) = s.device_at(address) else { return false }
