@@ -42,7 +42,7 @@ priv fn read(address: protocol.Address) -> Option<str> needs { sennctl.rfcomm.Bt
         try {
             let s = protocol.State {}
             sennctl.headset.read_live(mut s)?
-            Option<str>.Some(sennctl.cli.status_waybar(s))
+            Option<str>.Some(sennctl.line.of_state(s))
         } catch { _ => .None }
     }
 }
@@ -59,13 +59,13 @@ pub fn watch(address: protocol.Address) needs {
     while true {
         if tick % LOOK_EVERY == 0 { here = look(address) ?? here }
         let line = match here {
-            .Away => { next_read = tick; sennctl.cli.waybar_line("", "", "idle", 0) }
+            .Away => { next_read = tick; sennctl.line.write("", "", "idle", 0) }
             .Here { battery } => {
                 let live = sennctl.share.get(shared)
                 if live is .None && tick >= next_read { live = read(address); next_read = tick + READ_EVERY }
                 // Busy and nobody sharing: keep what is shown, or start from what BlueZ knows.
                 live ?? if shown.contains("MOMENTUM") { shown.clone() }
-                    else { sennctl.cli.waybar_line("${battery ?? 0}%", "MOMENTUM 5", "waiting", battery ?? 0) }
+                    else { sennctl.line.write("${battery ?? 0}%", "MOMENTUM 5", "waiting", battery ?? 0) }
             }
         }
         if line != shown {

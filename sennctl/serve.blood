@@ -17,14 +17,14 @@ pub fn give_up(text: str) needs { std.sys.Stdio } {
 
 /// Serves until the input ends; changes read before that are still made.
 pub fn open(shared: str, presets: str, sink: str) needs {
-    sennctl.link.Link, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, terminal.TermWakeSys,
+    sennctl.link.Link, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio,
 } {
     if !say(protocol.hello_line(sink, sennctl.presets.all(sennctl.presets.load(presets)))) { return }
     let changes = std.sync.Channel.unbounded<protocol.Change>()
-    let news = std.sync.Channel.unbounded<sennctl.ui.Msg>()
+    let news = std.sync.Channel.unbounded<sennctl.session.News>()
     let bad = std.sync.Atomic.new<u64>(0)
     scope {
-        let worker = fork { sennctl.ui.tend(changes, news, .None, shared) }
+        let worker = fork { sennctl.session.tend(changes, news, shared) }
         let printer = fork { report(news, bad) }
         read_orders(changes, bad)
         changes.close()
@@ -51,13 +51,12 @@ priv fn read_orders(changes: std.sync.Channel<protocol.Change>, bad: std.sync.At
     }
 }
 
-priv fn report(news: std.sync.Channel<sennctl.ui.Msg>, bad: std.sync.Atomic<u64>) needs { std.sys.Stdio } {
+priv fn report(news: std.sync.Channel<sennctl.session.News>, bad: std.sync.Atomic<u64>) needs { std.sys.Stdio } {
     while true {
         let m = news.recv() catch { _ => return }
         let _ = match move m {
-            .News { state, done } => say(protocol.state_line(state, done + bad.load(.Acquire)))
+            .State { state, done } => say(protocol.state_line(state, done + bad.load(.Acquire)))
             .Trouble { text, done } => say(.Trouble { done: done + bad.load(.Acquire), text })
-            _ => true
         }
     }
 }

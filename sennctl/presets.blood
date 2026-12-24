@@ -67,7 +67,7 @@ pub fn parse_gains(text: str) -> Option<[i64; 8]> {
     if parts.len() != 8 { return .None }
     let out: [i64; 8] = [0; 8]
     for i in 0..8 {
-        out[i] = try { sennctl.cli.parse_gain(parts[i])? } catch { sennctl.cli.BadUsage { .. } => return .None }
+        out[i] = try { protocol.parse_gain(parts[i])? } catch { protocol.Invalid { .. } => return .None }
     }
     .Some(out)
 }

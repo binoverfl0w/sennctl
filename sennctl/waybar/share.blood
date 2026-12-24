@@ -13,7 +13,7 @@ pub fn path() -> str needs { std.sys.Env } {
 /// Best effort: without the file the bar only updates more slowly.
 pub fn put(file: str, s: protocol.State) needs { std.sys.Fs } {
     if file == "" { return }
-    let line = sennctl.cli.status_waybar(s)
+    let line = sennctl.line.of_state(s)
     try { std.sys.Fs.write_atomic(file, std.bytes.of_str(line))? } catch { std.sys.IoError { .. } => {} }
 }
 

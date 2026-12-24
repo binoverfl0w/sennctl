@@ -1,0 +1,26 @@
+namespace sennctl.text
+
+test "devices are picked by number, name or a part of it, and shown without addresses" {
+    provide { sennctl.fake.Headset } {
+        let s = sennctl.headset.read()?
+        assert sennctl.run.pick_device(s.devices, "2") == .Some(1) && sennctl.run.pick_device(s.devices, "TABLET") == .Some(2)
+        assert sennctl.run.pick_device(s.devices, "pho") == .Some(1)
+        // "desk", "phone" and "tablet" all have an "e".
+        assert sennctl.run.pick_device(s.devices, "e") is .None && sennctl.run.pick_device(s.devices, "4") is .None
+        for text in [status_text(s), status_json(s), devices_text(s)] {
+            assert text.contains("phone") && !text.contains("address") && !text.contains("02:00")
+        }
+        assert !sennctl.line.of_state(s).contains("phone")
+    }
+}
+
+test "status prints every setting, as text and as JSON" {
+    provide { sennctl.fake.Headset } {
+        let s = sennctl.headset.read()?
+        let text = status_text(s)
+        for w in sennctl.headset.switches() { assert text.contains(w.label) }
+        assert text.contains("adaptive") && !text.contains("read only")
+        assert status_json(s).contains("\"battery\":50")
+        assert sennctl.line.of_state(s).contains("\"class\":\"adaptive\"")
+    }
+}

@@ -87,16 +87,11 @@ test "old news does not undo a newer change" {
         let old = u.s.clone()
         let _ = on_key(mut u, terminal.KEY_DOWN)
         let _ = on_key(mut u, terminal.KEY_RIGHT)
-        on_msg(mut u, .News { state: old.clone(), done: 0 })
+        on_msg(mut u, .Heard(.State { state: old.clone(), done: 0 }))
         assert u.s.level == 5
-        on_msg(mut u, .News { state: old, done: 1 })
+        on_msg(mut u, .Heard(.State { state: old, done: 1 }))
         assert u.s.level == 0
     }
-}
-
-test "holding a key sends only the last value" {
-    let got = squash([.SetLevel(5), .SetGain { band: 1, gain: 5 }, .SetLevel(10), .SetGain { band: 2, gain: 5 }, .SetLevel(15)])
-    assert got == [.SetGain { band: 1, gain: 5 }, .SetGain { band: 2, gain: 5 }, .SetLevel(15)]
 }
 
 test "any key sequence ends with the headset matching the screen" (seed: u64) {
@@ -110,7 +105,7 @@ test "any key sequence ends with the headset matching the screen" (seed: u64) {
             let _ = on_key(mut u, keys[(x / 65_536) % 9])
         }
         let real = sennctl.headset.read()?
-        for c in squash(u.outbox) { sennctl.headset.apply(mut real, c)? }
+        for c in sennctl.session.squash(u.outbox) { sennctl.headset.apply(mut real, c)? }
         // Which device goes when Multipoint does is the headset's choice, so the screen waits for it.
         u.s.devices = real.devices.clone()
         assert real == u.s

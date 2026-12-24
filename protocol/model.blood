@@ -95,6 +95,28 @@ pub fn describe_level(level: u64) -> str {
     else { "neutral" }
 }
 
+/// Something asked for that makes no sense, and why.
+@derive(Eq, Show)
+pub struct Invalid { pub message: str }
+
+priv fn tenths(db: f64) -> i64 { (if db < 0.0 { db * 10.0 - 0.5 } else { db * 10.0 + 0.5 }).to_i64() }
+
+/// Decibels as a gain.
+pub fn gain_of(db: f64) -> i64 fails { Invalid } {
+    if !(db >= -6.0 && db <= 6.0) { fail Invalid { message: "$db dB is outside -6 to 6" } }
+    tenths(db)
+}
+
+pub fn decibels(gains: [i64]) -> Vec<f64> { [g.to_f64() / 10.0 for g in gains] }
+
+/// Decibels with at most one decimal, as tenths: `-3.5` is -35.
+pub fn parse_gain(word: str) -> i64 fails { Invalid } {
+    let db = std.num.parse_f64(word.trim()) catch {
+        std.Malformed { .. } => fail Invalid { message: "'$word' is not a number of decibels" },
+    }
+    gain_of(db)?
+}
+
 /// `-3.5`, `+2.0`, `0.0`.
 pub fn show_gain(tenths: i64) -> str {
     let size = if tenths < 0 { 0 - tenths } else { tenths }

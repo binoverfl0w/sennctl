@@ -26,33 +26,3 @@ test "mistakes are refused" {
     assert refused(["eq", "save"]) && refused(["eq", "save", "a=b"]) && refused(["eq", "rock", "now"])
     assert refused(["connect"]) && refused(["multipoint"])
 }
-
-test "devices are picked by number, name or a part of it, and shown without addresses" {
-    provide { sennctl.fake.Headset } {
-        let s = sennctl.headset.read()?
-        assert pick_device(s.devices, "2") == .Some(1) && pick_device(s.devices, "TABLET") == .Some(2)
-        assert pick_device(s.devices, "pho") == .Some(1)
-        // "desk", "phone" and "tablet" all have an "e".
-        assert pick_device(s.devices, "e") is .None && pick_device(s.devices, "4") is .None
-        for text in [status_text(s), status_json(s), devices_text(s)] {
-            assert text.contains("phone") && !text.contains("address") && !text.contains("02:00")
-        }
-        assert !status_waybar(s).contains("phone")
-    }
-}
-
-test "gains print the way they parse" (seed: u64, mut t: std.Tape) {
-    let g = t.pick(121).to_i64() - 60
-    assert parse_gain(protocol.show_gain(g))? == g
-}
-
-test "status prints every setting, as text and as JSON" {
-    provide { sennctl.fake.Headset } {
-        let s = sennctl.headset.read()?
-        let text = status_text(s)
-        for w in sennctl.headset.switches() { assert text.contains(w.label) }
-        assert text.contains("adaptive") && !text.contains("read only")
-        assert status_json(s).contains("\"battery\":50")
-        assert status_waybar(s).contains("\"class\":\"adaptive\"")
-    }
-}

@@ -1,7 +1,7 @@
 namespace sennctl.serve
 
 test "a session: hello, what is there, what was changed, and the end of the input ends it" {
-    provide { sennctl.fake.Headset, std.sys.Stdio.Capture, std.sys.SystemFs, std.tasks.PoolTasks, terminal.TermWakeSys } {
+    provide { sennctl.fake.Headset, std.sys.Stdio.Capture, std.sys.SystemFs, std.tasks.PoolTasks } {
         std.sys.Stdio.CaptureControl.feed_text("{\"set\":\"level\",\"value\":40}\nnonsense\n\n{\"set\":\"eq\",\"band\":7,\"value\":2.5}\n")
         open("", "", "speaker")
         let lines: Vec<protocol.Line> = []

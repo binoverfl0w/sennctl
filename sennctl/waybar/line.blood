@@ -1,0 +1,17 @@
+/// Lines for a Waybar `custom` module with `"return-type": "json"`. No I/O here.
+namespace sennctl.line
+
+@derive(std.Json)
+struct WaybarJson { text: str, alt: str, tooltip: str, class: str, percentage: u64 }
+
+pub fn write(text: str, tooltip: str, class: str, percentage: u64) -> str {
+    std.json.encode(WaybarJson { text: text.clone(), alt: class.clone(), tooltip: tooltip.clone(), class: class.clone(), percentage })
+}
+
+/// The headset in one line.
+pub fn of_state(s: protocol.State) -> str {
+    let level = if s.mode is .Custom { ", ${protocol.describe_level(s.level)}" } else { "" }
+    let power = if s.charging { ", plugged in" } else { "" }
+    let tooltip = "MOMENTUM 5: ${s.battery}%$power\nNoise control: ${s.mode.name()}$level"
+    write("${s.battery}%", tooltip, if s.battery <= 15 && !s.charging { "low" } else { s.mode.name() }, s.battery)
+}

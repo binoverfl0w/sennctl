@@ -1,0 +1,97 @@
+/// Keeps the connection to the headset on a task of its own: carries out changes, and reports what the
+/// headset holds. The terminal interface and `sennctl serve` both work through it.
+namespace sennctl.session
+
+/// How often the headset is asked for changes made on its touch pad or the phone.
+const POLL_NS: u64 = 2_000_000_000
+/// After a failure, try again soon: the bar may only have been taking its own reading.
+const RETRY_NS: u64 = 600_000_000
+/// Every this many polls, all settings are read again, not only noise control and battery.
+const FULL_EVERY: u64 = 5
+/// Connecting and disconnecting takes seconds, so the devices are asked for this many polls in a row.
+const FOLLOW: u64 = 6
+
+@derive(Eq, Show)
+pub enum News {
+    /// What the headset holds after `done` changes in all.
+    State { state: protocol.State, done: u64 }
+    Trouble { text: str, done: u64 }
+}
+
+/// Whether `b` makes `a` pointless: both set the same thing. A mode change does not replace a
+/// level change, because the headset remembers the level in every mode.
+pub fn supersedes(b: protocol.Change, a: protocol.Change) -> bool {
+    match b {
+        .SetMode(_) => a is .SetMode(_),
+        .SetLevel(_) => a is .SetLevel(_),
+        .SetWind(_) => a is .SetWind(_),
+        .SetSwitch { index, .. } => if a is .SetSwitch { index: other, .. } { index == other } else { false },
+        .SetGain { band, .. } => if a is .SetGain { band: other, .. } { band == other } else { false },
+        .SetMultipoint(_) => a is .SetMultipoint(_),
+        .SetDevice { address, .. } => if a is .SetDevice { address: other, .. } { address == other } else { false },
+    }
+}
+
+/// Holding a key down queues many changes; only the last of each kind matters.
+pub fn squash(changes: [protocol.Change]) -> Vec<protocol.Change> {
+    let out: Vec<protocol.Change> = []
+    for i in 0..changes.len() {
+        let stale = false
+        for j in i + 1..changes.len() { if supersedes(changes[j], changes[i]) { stale = true } }
+        if !stale { out.push(changes[i]) }
+    }
+    out
+}
+
+/// Applies changes, polls, and leaves every reading in the file `shared`, until `changes` closes.
+pub fn tend(changes: std.sync.Channel<protocol.Change>, news: std.sync.Channel<News>, shared: str)
+    needs { sennctl.link.Link, std.sys.Fs } {
+    let s = protocol.State {}
+    let loaded = false
+    let done: u64 = 0
+    let polls: u64 = 0
+    let follow: u64 = 0
+    let batch: Vec<protocol.Change> = []
+    loop {
+        let taken = batch.len()
+        let result = try {
+            if !loaded {
+                s = sennctl.headset.read_first()?
+                // Show that much at once; the settings take another second.
+                if taken == 0 { let _ = news.try_send(.State { state: s.clone(), done }) }
+                sennctl.headset.read_settings(mut s)?
+                loaded = true
+            }
+            for c in squash(batch) {
+                if c is .SetDevice { .. } | .SetMultipoint(_) { follow = FOLLOW }
+                sennctl.headset.apply(mut s, c)?
+            }
+            if taken == 0 {
+                sennctl.headset.read_live(mut s)?
+                if polls % FULL_EVERY == 0 { sennctl.headset.read_settings(mut s)? }
+                else if follow > 0 { sennctl.headset.read_devices(mut s)? }
+                if follow > 0 { follow -= 1 }
+            }
+            Option<sennctl.link.Error>.None
+        } catch { e => .Some(e) }
+        done += taken
+        batch.clear()
+        // A failed change leaves the screen ahead of the headset, so read everything next time.
+        let rest = POLL_NS
+        let report: News = match result {
+            .None => { sennctl.share.put(shared, s); .State { state: s.clone(), done } }
+            .Some(e) => { loaded = false; rest = RETRY_NS; .Trouble { text: sennctl.device.explain(e), done } }
+        }
+        let _ = news.try_send(move report)
+        match changes.recv_timeout(rest) {
+            .Ok(first) => {
+                batch.push(first)
+                while changes.try_recv() is .Ok(more) { batch.push(more) }
+            }
+            .Err(why) => {
+                if changes.is_closed() { return }
+                polls += 1
+            }
+        }
+    }
+}

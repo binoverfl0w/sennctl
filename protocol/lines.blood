@@ -41,22 +41,6 @@ pub enum Order {
     Device { id: str, value: bool }
 }
 
-/// An order that cannot be carried out, and why.
-@derive(Eq, Show)
-pub struct Invalid { pub message: str }
-
-// ---- decibels ----
-
-priv fn tenths(db: f64) -> i64 { (if db < 0.0 { db * 10.0 - 0.5 } else { db * 10.0 + 0.5 }).to_i64() }
-
-/// Decibels as a gain.
-pub fn gain_of(db: f64) -> i64 fails { Invalid } {
-    if !(db >= -6.0 && db <= 6.0) { fail Invalid { message: "$db dB is outside -6 to 6" } }
-    tenths(db)
-}
-
-pub fn decibels(gains: [i64]) -> Vec<f64> { [g.to_f64() / 10.0 for g in gains] }
-
 // ---- the end that has the headphones ----
 
 pub fn hello_line(sink: str, presets: [Preset]) -> Line {

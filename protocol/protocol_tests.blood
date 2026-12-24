@@ -80,3 +80,8 @@ test "every change arrives as it was asked" {
     for gain in [-60i64, -35, -1, 0, 1, 6, 60] { changes.push(.SetGain { band: 7, gain }) }
     for c in changes { assert protocol.parse_order(protocol.order_line(c))? == c }
 }
+
+test "gains print the way they parse" (seed: u64, mut t: std.Tape) {
+    let g = t.pick(121).to_i64() - 60
+    assert protocol.parse_gain(protocol.show_gain(g))? == g
+}

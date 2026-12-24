@@ -1,0 +1,146 @@
+/// The command line: words in, a command out. No I/O here.
+namespace sennctl.cli
+
+pub const USAGE: str = """
+    sennctl: control a Sennheiser MOMENTUM 5 from the terminal
+
+      sennctl                          open the terminal interface
+      sennctl status [--json|--waybar] show everything the headset reports
+      sennctl bar                      keep a Waybar module up to date (never exits)
+      sennctl serve                    let another program control the headset, in JSON (PROTOCOL.md)
+      sennctl mode off|adaptive|custom|cycle
+      sennctl level 0..100             0 = most noise cancelling, 100 = most transparent
+      sennctl wind on|off|toggle       wind reduction
+      sennctl eq                       list the presets
+      sennctl eq NAME                  use a preset
+      sennctl eq learn                 collect the phone app's presets while you tap them there
+      sennctl eq save NAME             keep the current curve under a name
+      sennctl eq DB,DB,DB,DB,DB,DB,DB,DB
+                                       gains for 90 325 1.5k 2.5k 4.5k 8k 13k 16k Hz, -6 to 6
+      sennctl set NAME on|off|toggle   bass, spatial, head-tracking, smart-pause, touch,
+                                       transparency-pause, auto-answer, comfort-call, battery-care
+      sennctl devices                  paired phones and computers
+      sennctl connect NAME             NAME can also be the number in that list
+      sennctl disconnect NAME
+      sennctl multipoint on|off|toggle two devices at once; off drops one of them, maybe this computer
+
+    Add --demo to any command to use a simulated headset.
+    Set SENNCTL_ADDRESS=AA:BB:CC:DD:EE:FF to skip looking the headset up.
+
+    """
+
+@derive(Copy, Eq, Show)
+pub enum Style { Text, Json, Waybar }
+
+@derive(Copy, Eq, Show)
+pub enum Flip { On, Off, Toggle }
+
+@derive(Eq, Show)
+pub enum Command {
+    Tui
+    Bar
+    Serve
+    Help
+    Status { style: Style }
+    CycleMode
+    Mode { mode: protocol.Mode }
+    Level { level: u64 }
+    Wind { flip: Flip }
+    Set { index: u64, flip: Flip }
+    Eq { gains: Vec<i64> }
+    /// A preset, known by name only once the saved ones are loaded.
+    EqNamed { name: str }
+    EqList
+    EqLearn
+    EqSave { name: str }
+    Devices
+    Join { device: str, on: bool }
+    Multipoint { flip: Flip }
+}
+
+pub struct BadUsage { pub message: str }
+
+priv fn flip_of(word: str) -> Flip fails { BadUsage } {
+    match word {
+        "on" => .On,
+        "off" => .Off,
+        "toggle" => .Toggle,
+        _ => fail BadUsage { message: "expected on, off or toggle, not '$word'" },
+    }
+}
+
+pub fn Flip.of(f: Flip, now: bool) -> bool {
+    match f { .On => true, .Off => false, .Toggle => !now }
+}
+
+pub fn parse(words: Vec<str>) -> Command fails { BadUsage } {
+    if words.len() == 0 { return .Tui }
+    let verb = words[0].clone()
+    let arg = words.get_cloned(1)
+    if words.len() > 3 || (words.len() == 3 && verb != "set" && !(verb == "eq" && arg == .Some("save"))) {
+        fail BadUsage { message: "too many words after '$verb'" }
+    }
+    match verb {
+        "tui" => .Tui,
+        "bar" => .Bar,
+        "serve" => .Serve,
+        "help" | "--help" | "-h" => .Help,
+        "status" => match arg ?? "" {
+            "" => .Status(.Text),
+            "--json" => .Status(.Json),
+            "--waybar" => .Status(.Waybar),
+            _ => fail BadUsage { message: "status takes --json or --waybar" },
+        },
+        "mode" => match arg ?? "" {
+            "off" => .Mode(.Off),
+            "adaptive" => .Mode(.Adaptive),
+            "custom" => .Mode(.Custom),
+            "cycle" => .CycleMode,
+            _ => fail BadUsage { message: "mode is off, adaptive, custom or cycle" },
+        },
+        "level" => {
+            let level = std.num.parse_u64(arg ?? "") catch { std.Malformed { .. } | std.Overflow { .. } => 101 }
+            if level > 100 { fail BadUsage { message: "level is a number from 0 to 100" } }
+            .Level(level)
+        }
+        "wind" => .Wind(flip_of(arg ?? "")?),
+        "set" => {
+            let name = arg ?? ""
+            let .Some(index) = protocol.setting_at(name) else {
+                fail BadUsage { message: "no setting is called '$name'" }
+            }
+            .Set { index, flip: flip_of(words.get_cloned(2) ?? "")? }
+        }
+        "eq" => match arg ?? "" {
+            "" => .EqList,
+            "learn" => .EqLearn,
+            "save" => {
+                let name = words.get_cloned(2) ?? ""
+                if !sennctl.presets.is_name(name) {
+                    fail BadUsage { message: "a preset name is up to 16 small letters, digits and dashes" }
+                }
+                .EqSave(name)
+            }
+            _ => parse_curve(arg ?? "")?,
+        },
+        "devices" => .Devices,
+        "connect" | "disconnect" => {
+            let device = arg ?? ""
+            if device == "" { fail BadUsage { message: "$verb which device? 'sennctl devices' lists them" } }
+            .Join { device, on: verb == "connect" }
+        }
+        "multipoint" => .Multipoint(flip_of(arg ?? "")?),
+        _ => fail BadUsage { message: "unknown command '$verb'" },
+    }
+}
+
+priv fn parse_curve(word: str) -> Command fails { BadUsage } {
+    if !word.contains(",") { return .EqNamed(word.clone()) }
+    let out: Vec<i64> = []
+    let parts = word.split(",")
+    if parts.len() != protocol.BANDS {
+        fail BadUsage { message: "eq takes a preset name, or 8 gains separated by commas" }
+    }
+    for p in parts { out.push(protocol.parse_gain(p) catch { protocol.Invalid { message } => fail BadUsage { message } }) }
+    .Eq(move out)
+}
