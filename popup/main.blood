@@ -1,0 +1,64 @@
+namespace popup
+
+/// The window class Hyprland sees is this in lower case with dashes: `senn-popup`.
+pub const TITLE: str = "senn popup"
+const FRAME_NS: i64 = 16_000_000
+
+/// Runs the popup until it closes. `sennctl` is run and listened to on tasks of their own, so the
+/// picture never waits.
+pub fn open(program: str, demo: bool) -> u8 needs {
+    ui.WindowHost, std.tasks.Tasks, std.sys.Clock, std.sys.Process,
+} {
+    let changes = std.sync.Channel.unbounded<protocol.Change>()
+    let news = std.sync.Channel.unbounded<protocol.News>()
+    let sinks = std.sync.Channel.unbounded<str>()
+    let levels = std.sync.Channel.unbounded<Levels>()
+    let code = scope {
+        let ear = fork { listen(sinks, levels) }
+        let worker = fork { talk(program, demo, changes, news, sinks) }
+        let code = show(changes, news, levels)
+        changes.close()
+        levels.close()
+        std.tasks.Task.join_ok(move ear)
+        std.tasks.Task.join_ok(move worker)
+        code
+    }
+    std.sync.Channel.release(move changes)
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move sinks)
+    std.sync.Channel.release(move levels)
+    code
+}
+
+priv fn show(changes: std.sync.Channel<protocol.Change>, news: std.sync.Channel<protocol.News>, levels: std.sync.Channel<Levels>) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let p = Pop.new()
+    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.app.Size { w: WIDTH, h: HEIGHT }) } }
+    while r.next(mut p,
+        { _, mut sh =>
+            sh.window_with(ui.app.MAIN, TITLE, spec)
+            sh.on_change({ info => Msg.Focus { on: info.focused } })
+            sh.every("frame", std.time.Duration { ns: FRAME_NS }, .Tick)
+        },
+        { _, p, mut v => draw(p, mut v) },
+        { mut p, move m, mut cmds =>
+            while news.try_recv() is .Ok(n) { hear(mut p, move n) }
+            let now = std.sys.Clock.now()
+            while levels.try_recv() is .Ok(l) { p.music.hear(l, now) }
+            if update(mut p, m, now) { cmds.quit() }
+            for c in p.outbox { let _ = changes.try_send(c.clone()) }
+            p.outbox.clear()
+        }) {
+        if r.open_error_count() > 0 { return 2 }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
+        let demo = false
+        for a in std.os.args() { if a == "--demo" { demo = true } }
+        open(find_sennctl(), demo)
+    }
+}

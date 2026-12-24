@@ -1,0 +1,28 @@
+namespace sennctl.cli
+
+priv fn refused(words: Vec<str>) -> bool {
+    try { let _ = parse(words)?; false } catch { BadUsage { .. } => true }
+}
+
+test "commands parse" {
+    assert parse([])? == .Tui
+    assert parse(["status", "--json"])? == .Status(.Json)
+    assert parse(["mode", "cycle"])? == .CycleMode
+    assert parse(["level", "100"])? == .Level(100)
+    assert parse(["set", "bass", "toggle"])? == .Set { index: 0, flip: .Toggle }
+    assert parse(["eq"])? == .EqList && parse(["eq", "learn"])? == .EqLearn
+    assert parse(["eq", "rock"])? == .EqNamed("rock") && parse(["eq", "save", "my-own"])? == .EqSave("my-own")
+    assert parse(["connect", "phone"])? == .Join { device: "phone", on: true }
+    assert parse(["multipoint", "off"])? == .Multipoint(.Off)
+    assert parse(["eq", "-3.5,0,1,2,6,-6,0.1,-0.1"])? == .Eq([-35, 0, 10, 20, 60, -60, 1, -1])
+}
+
+test "mistakes are refused" {
+    assert refused(["dance"])
+    assert refused(["level", "101"]) && refused(["level", "-1"]) && refused(["level"])
+    assert refused(["eq", "1,2,3"]) && refused(["eq", "7,0,0,0,0,0,0,0"]) && refused(["eq", "nan,0,0,0,0,0,0,0"])
+    assert refused(["set", "bass"]) && refused(["set", "nope", "on"])
+    assert refused(["mode", "off", "please"])
+    assert refused(["eq", "save"]) && refused(["eq", "save", "a=b"]) && refused(["eq", "rock", "now"])
+    assert refused(["connect"]) && refused(["multipoint"])
+}

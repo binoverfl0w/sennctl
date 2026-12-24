@@ -1,0 +1,144 @@
+/// Small line drawings, each on a 24 by 24 point sheet with its middle at 0, 0.
+namespace popup
+
+@derive(Copy, Eq, Show)
+pub enum Icon {
+    Nothing, Spark, Sliders, Wind, Bars, Switches, Web,
+    Bass, Spatial, Head, Pause, AwarePause, Touch, Call, Comfort, Battery,
+    Screen, Moon, Waves, Headphones,
+}
+
+/// In the order of `protocol.SETTINGS`.
+pub fn setting_icon(index: u64) -> Icon {
+    let all: [Icon; 9] = [.Bass, .Spatial, .Head, .Pause, .AwarePause, .Touch, .Call, .Comfort, .Battery]
+    if index < 9 { all[index] } else { .Nothing }
+}
+
+/// Where a drawing goes: its middle, its scale, and its colour.
+@derive(Copy)
+struct Brush { x: f32, y: f32, k: f32, color: ui.Color, width: f32 }
+
+priv fn at(b: Brush, x: f32, y: f32) -> ui.canvas.Pt { pt(b.x + x * b.k, b.y + y * b.k) }
+
+priv fn bar(mut c: ui.canvas.Ctx, b: Brush, x0: f32, y0: f32, x1: f32, y1: f32) {
+    c.line(at(b, x0, y0), at(b, x1, y1), pen(b.width * b.k, b.color))
+}
+
+priv fn thick(mut c: ui.canvas.Ctx, b: Brush, x0: f32, y0: f32, x1: f32, y1: f32, width: f32) {
+    c.line(at(b, x0, y0), at(b, x1, y1), pen(width * b.k, b.color))
+}
+
+priv fn dot(mut c: ui.canvas.Ctx, b: Brush, x: f32, y: f32, r: f32) { disc(mut c, b.x + x * b.k, b.y + y * b.k, r * b.k, b.color) }
+
+/// Angles in radians, clockwise from the right.
+priv fn bow(mut c: ui.canvas.Ctx, b: Brush, x: f32, y: f32, r: f32, from: f32, to: f32) {
+    c.arc(at(b, x, y), r * b.k, from, to, pen(b.width * b.k, b.color))
+}
+
+priv fn bend(mut c: ui.canvas.Ctx, b: Brush, x0: f32, y0: f32, xc: f32, yc: f32, x1: f32, y1: f32) {
+    c.quad_bezier(at(b, x0, y0), at(b, xc, yc), at(b, x1, y1), pen(b.width * b.k, b.color))
+}
+
+priv fn handset(mut c: ui.canvas.Ctx, b: Brush) {
+    c.quad_bezier(at(b, -6.5, -7.0), at(b, -6.5, 6.5), at(b, 7.0, 6.5), pen(3.2 * b.k, b.color))
+    thick(mut c, b, -6.8, -7.5, -5.4, -4.6, 5.0)
+    thick(mut c, b, 7.5, 6.8, 4.6, 5.4, 5.0)
+}
+
+/// `scale` 1 is 24 points across.
+pub fn paint_icon(icon: Icon, mut c: ui.canvas.Ctx, x: f32, y: f32, scale: f32, color: ui.Color) {
+    let b = Brush { x, y, k: scale, color, width: 2.0 }
+    match icon {
+        // "None", as in no effect. A power sign would look like it turns the headphones off.
+        .Nothing => { bow(mut c, b, 0.0, 0.0, 8.5, 0.0, PI * 2.0); bar(mut c, b, -5.6, 5.6, 5.6, -5.6) }
+        .Spark => {
+            bend(mut c, b, -1.0, -8.0, 0.0, 1.0, 8.0, 1.0)
+            bend(mut c, b, 8.0, 1.0, -1.0, 1.0, -1.0, 9.0)
+            bend(mut c, b, -1.0, 9.0, -1.0, 1.0, -9.0, 1.0)
+            bend(mut c, b, -9.0, 1.0, -1.0, 1.0, -1.0, -8.0)
+            dot(mut c, b, 7.5, -7.0, 1.7)
+        }
+        .Sliders => for i in 0..3 {
+            let row = i.to_f32() * 6.5 - 6.5
+            let knob: f32 = if i == 0 { 4.0 } else if i == 1 { -4.0 } else { 2.0 }
+            bar(mut c, b, -9.0, row, 9.0, row)
+            dot(mut c, b, knob, row, 3.2)
+        },
+        .Wind => {
+            bar(mut c, b, -10.0, -2.0, 3.5, -2.0)
+            bow(mut c, b, 3.5, -5.5, 3.5, PI * 0.5, 0.0 - PI * 0.9)
+            bar(mut c, b, -7.0, 2.5, 7.0, 2.5)
+            bow(mut c, b, 7.0, 5.5, 3.0, 0.0 - PI * 0.5, PI * 0.9)
+            bar(mut c, b, -10.0, 7.0, -1.0, 7.0)
+        }
+        .Bars => for i in 0..5 {
+            let tall: [f32; 5] = [3.0, 7.5, 5.0, 8.5, 4.0]
+            let col = i.to_f32() * 4.4 - 8.8
+            bar(mut c, b, col, 0.0 - tall[i], col, tall[i])
+        },
+        .Switches => for i in 0..2 {
+            let row: f32 = if i == 0 { -4.8 } else { 4.8 }
+            let side: f32 = if i == 0 { 1.0 } else { -1.0 }
+            let soft = Brush { color: fade(color, 0.45), ..b }
+            thick(mut c, soft, -4.5, row, 4.5, row, 7.4)
+            dot(mut c, b, side * 4.5, row, 3.7)
+        },
+        .Web => {
+            bar(mut c, b, 0.0, -5.5, -6.5, 5.5)
+            bar(mut c, b, 0.0, -5.5, 6.5, 5.5)
+            dot(mut c, b, 0.0, -6.0, 3.6); dot(mut c, b, -7.0, 6.0, 3.0); dot(mut c, b, 7.0, 6.0, 3.0)
+        }
+        .Bass => { bow(mut c, b, 0.0, 0.0, 9.0, 0.0, PI * 2.0); dot(mut c, b, 0.0, 0.0, 4.6) }
+        .Spatial => {
+            dot(mut c, b, 0.0, 0.0, 2.8)
+            for r in 0..2 {
+                let far = 6.0 + r.to_f32() * 4.2
+                bow(mut c, b, 0.0, 0.0, far, -0.85, 0.85)
+                bow(mut c, b, 0.0, 0.0, far, PI - 0.85, PI + 0.85)
+            }
+        }
+        .Head => {
+            dot(mut c, b, 0.0, 3.0, 5.2)
+            bow(mut c, b, 0.0, 3.0, 10.0, PI * 1.12, PI * 1.88)
+            bar(mut c, b, -9.4, -0.8, -10.2, -5.0); bar(mut c, b, -9.4, -0.8, -5.4, -1.6)
+            bar(mut c, b, 9.4, -0.8, 10.2, -5.0); bar(mut c, b, 9.4, -0.8, 5.4, -1.6)
+        }
+        .Pause => { thick(mut c, b, -4.0, -6.0, -4.0, 6.0, 4.2); thick(mut c, b, 4.0, -6.0, 4.0, 6.0, 4.2) }
+        .AwarePause => {
+            thick(mut c, b, -9.0, -5.0, -9.0, 5.0, 3.4); thick(mut c, b, -3.4, -5.0, -3.4, 5.0, 3.4)
+            bow(mut c, b, -1.0, 0.0, 5.0, -0.8, 0.8); bow(mut c, b, -1.0, 0.0, 9.6, -0.8, 0.8)
+        }
+        .Touch => {
+            bow(mut c, b, 0.0, -1.0, 4.6, PI * 0.9, PI * 2.1); bow(mut c, b, 0.0, -1.0, 8.8, PI * 0.95, PI * 2.05)
+            thick(mut c, b, 0.0, -0.5, 0.0, 8.0, 4.0)
+        }
+        .Call => handset(mut c, b)
+        .Comfort => {
+            handset(mut c, Brush { x: b.x - 1.6 * b.k, y: b.y + 1.6 * b.k, k: b.k * 0.86, ..b })
+            bow(mut c, b, 0.0, -1.0, 4.0, 0.0 - PI * 0.45, 0.0); bow(mut c, b, 0.0, -1.0, 8.4, 0.0 - PI * 0.45, 0.0)
+        }
+        .Battery => {
+            bar(mut c, b, -9.5, -5.0, 6.5, -5.0); bar(mut c, b, -9.5, 5.0, 6.5, 5.0)
+            bar(mut c, b, -9.5, -5.0, -9.5, 5.0); bar(mut c, b, 6.5, -5.0, 6.5, 5.0)
+            bar(mut c, b, 10.0, -1.5, 10.0, 1.5)
+            thick(mut c, b, -5.2, 0.0, 0.0, 0.0, 4.6)
+        }
+        .Screen => {
+            bar(mut c, b, -9.0, -7.5, 9.0, -7.5); bar(mut c, b, -9.0, 4.0, 9.0, 4.0)
+            bar(mut c, b, -9.0, -7.5, -9.0, 4.0); bar(mut c, b, 9.0, -7.5, 9.0, 4.0)
+            bar(mut c, b, 0.0, 4.0, 0.0, 8.5); bar(mut c, b, -4.5, 8.5, 4.5, 8.5)
+        }
+        .Moon => {
+            bow(mut c, b, 0.0, 0.0, 8.0, PI * 0.05, PI * 1.45)
+            bend(mut c, b, 7.9, 1.2, -2.5, 3.5, -1.2, -7.9)
+        }
+        .Waves => {
+            dot(mut c, b, -7.0, 0.0, 2.4)
+            for r in 0..3 { bow(mut c, b, -7.0, 0.0, 6.0 + r.to_f32() * 4.6, -0.75, 0.75) }
+        }
+        .Headphones => {
+            bow(mut c, b, 0.0, 1.0, 8.5, PI, PI * 2.0)
+            thick(mut c, b, -8.0, 2.5, -8.0, 6.5, 5.0); thick(mut c, b, 8.0, 2.5, 8.0, 6.5, 5.0)
+        }
+    }
+}

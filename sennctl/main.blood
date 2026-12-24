@@ -1,0 +1,52 @@
+namespace sennctl
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.os.Libc, sennctl.rfcomm.BtSys, std.os.ExitCleanup, std.tasks.PoolTasks,
+        terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys,
+    } {
+        let words: Vec<str> = []
+        let demo = false
+        for a in std.os.args() { if a == "--demo" { demo = true } else { words.push(a.clone()) } }
+        try {
+            let c = sennctl.cli.parse(words)?
+            if c is .Help {
+                std.sys.Stdio.write_out(sennctl.cli.USAGE)?
+                return 0
+            }
+            if c is .Bar { sennctl.bar.watch(sennctl.device.find()?)?; return 0 }
+            if c is .Serve {
+                if demo { provide { sennctl.fake.Headset } { sennctl.serve.open("", "", "") }; return 0 }
+                let found = sennctl.device.find() catch { e => { sennctl.serve.give_up(sennctl.device.explain(e)); return 1 } }
+                provide { sennctl.rfcomm.Live(found) } {
+                    sennctl.serve.open(sennctl.share.path(), sennctl.presets.path(), sennctl.serve.sink_of(found))
+                }
+                return 0
+            }
+            if c is .Tui && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) {
+                return if demo {
+                    provide { sennctl.fake.Headset } { sennctl.ui.open("", "") }
+                } else {
+                    let found = sennctl.device.find()?
+                    provide { sennctl.rfcomm.Live(found) } { sennctl.ui.open(sennctl.share.path(), sennctl.presets.path()) }
+                }
+            }
+            let text = if demo {
+                provide { sennctl.fake.Headset } { sennctl.run.command(c, "", "")? }
+            } else {
+                let found = sennctl.device.find()?
+                provide { sennctl.rfcomm.Live(found) } { sennctl.run.command(c, sennctl.share.path(), sennctl.presets.path())? }
+            }
+            std.sys.Stdio.write_out(text)?
+            0
+        } catch {
+            sennctl.cli.BadUsage { message } => {
+                std.sys.Stdio.eprintln("sennctl: $message\nRun 'sennctl help' for the commands.")
+                2
+            }
+            sennctl.presets.NotSaved { file } => { std.sys.Stdio.eprintln("sennctl: could not write $file"); 1 }
+            std.sys.IoError { .. } => 1,
+            e => { std.sys.Stdio.eprintln("sennctl: ${sennctl.device.explain(e)}"); 1 }
+        }
+    }
+}

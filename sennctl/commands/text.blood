@@ -1,0 +1,92 @@
+/// What the commands print. No I/O here.
+namespace sennctl.text
+
+pub fn describe_device(d: protocol.Device) -> str {
+    let state = match d.joined { .Away => "not connected", .Connected => "connected", .Playing => "connected, playing" }
+    if d.here { "$state, this computer" } else { state }
+}
+
+/// Names only: addresses stay inside the program.
+pub fn devices_text(s: protocol.State) -> str {
+    let out = "multipoint            ${word_of(s.multipoint)}\n"
+    for i in 0..s.devices.len() {
+        let name = "${i + 1}  ${s.devices[i].name}"
+        while name.len() < 22 { name.push(" ") }
+        out.push("$name${describe_device(s.devices[i])}\n")
+    }
+    out
+}
+
+pub fn presets_text(list: [protocol.Preset], gains: [i64]) -> str {
+    let now = protocol.matching(list, gains)
+    let out = ""
+    for i in 0..list.len() {
+        let name = list[i].name.clone()
+        while name.len() < 18 { name.push(" ") }
+        out.push("${if now == .Some(i) { "* " } else { "  " }}$name${sennctl.presets.gains_text(list[i].gains)}\n")
+    }
+    if now is .None { out.push("* (your own curve)  ${sennctl.presets.gains_text(gains)}\n") }
+    let missing = false
+    for name in sennctl.presets.APP { if sennctl.presets.find(list, name) is .None { missing = true } }
+    if missing { out.push("\n'sennctl eq learn' adds the phone app's other presets.\n") }
+    out
+}
+
+priv fn word_of(on: Option<bool>) -> str {
+    match on { .Some(true) => "on", .Some(false) => "off", .None => "unavailable" }
+}
+
+pub fn status_text(s: protocol.State) -> str {
+    let out = "${s.model}, firmware ${s.firmware}\n"
+    let power = if s.charging { " (plugged in)" } else { "" }
+    let worn = if s.worn { "worn" } else { "not worn" }
+    out.push("battery               ${s.battery}%$power\n")
+    out.push("codec                 ${s.codec.clone()}, $worn\n")
+    let level = if s.mode is .Custom { " (${protocol.describe_level(s.level)})" } else { "" }
+    out.push("noise control         ${s.mode.name()}$level\n")
+    out.push("wind reduction        ${word_of(.Some(s.wind))}\n")
+    let all = sennctl.headset.switches()
+    for i in 0..all.len() {
+        let label = all[i].label.clone()
+        let key = all[i].key.clone()
+        while label.len() < 22 { label.push(" ") }
+        let value = word_of(s.on.get_cloned(i) ?? .None)
+        while value.len() < 12 { value.push(" ") }
+        out.push("$label$value[$key]\n")
+    }
+    out.push(devices_text(s))
+    out.push("equalizer             ")
+    for i in 0..s.gains.len() {
+        out.push("${protocol.BAND_NAMES[i]}:${protocol.show_gain(s.gains[i])} ")
+    }
+    if !s.writable {
+        out.push("\n\nread only: settings are only changed on firmware ${sennctl.headset.FIRMWARE}")
+    }
+    out.push("\n")
+    out
+}
+
+@derive(std.Json)
+struct StatusJson {
+    model: str, firmware: str, battery: u64, charging: bool, worn: bool, codec: str,
+    mode: str, level: u64, wind: bool, settings: Map<str, bool>, eq_db: Vec<f64>,
+    multipoint: Option<bool>, devices: Vec<DeviceJson>,
+}
+
+@derive(std.Json)
+struct DeviceJson { name: str, connected: bool, playing: bool, this_computer: bool }
+
+pub fn status_json(s: protocol.State) -> str {
+    let devices: Vec<DeviceJson> = []
+    for d in s.devices {
+        devices.push(DeviceJson {
+            name: d.name.clone(), connected: !(d.joined is .Away), playing: d.joined is .Playing, this_computer: d.here,
+        })
+    }
+    std.json.encode(StatusJson {
+        model: s.model.clone(), firmware: s.firmware.clone(), battery: s.battery, charging: s.charging,
+        worn: s.worn, codec: s.codec.clone(), mode: s.mode.name(), level: s.level,
+        wind: s.wind, settings: protocol.settings_of(s), eq_db: protocol.decibels(s.gains),
+        multipoint: s.multipoint, devices: move devices,
+    })
+}

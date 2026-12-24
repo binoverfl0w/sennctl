@@ -1,0 +1,87 @@
+namespace protocol.tests
+
+test "an address reads back as it was written" {
+    let .Some(a) = protocol.parse_address("0a:1B:ff:00:9C:d2") else { assert false; return }
+    assert a.show() == "0A:1B:FF:00:9C:D2"
+    assert protocol.parse_address(a.show()) == .Some(a)
+}
+
+priv fn why(line: str) -> str { try { let _ = protocol.parse_order(line)?; "" } catch { protocol.Invalid { message } => message } }
+
+test "every order becomes the change it names" {
+    assert protocol.parse_order("{\"set\":\"mode\",\"value\":\"adaptive\"}")? == .SetMode(.Adaptive)
+    assert protocol.parse_order("{\"set\":\"level\",\"value\":40}")? == .SetLevel(40)
+    assert protocol.parse_order("{\"value\":true,\"set\":\"wind\"}")? == .SetWind(true)
+    assert protocol.parse_order("{\"set\":\"setting\",\"name\":\"spatial\",\"value\":false}")? == .SetSwitch { index: 1, on: false }
+    assert protocol.parse_order("{\"set\":\"eq\",\"band\":2,\"value\":-3.5}")? == .SetGain { band: 2, gain: -35 }
+    assert protocol.parse_order("{\"set\":\"multipoint\",\"value\":true}")? == .SetMultipoint(true)
+    assert protocol.parse_order("{\"set\":\"device\",\"id\":\"02:00:00:00:00:01\",\"value\":false}")? == .SetDevice { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, on: false }
+}
+
+test "nothing half-understood reaches the headset" {
+    for line in [
+        "", "level 40", "[]", "{}", "{\"set\":\"power\",\"value\":false}", "{\"set\":\"level\"}", "{\"set\":\"level\",\"value\":101}",
+        "{\"set\":\"level\",\"value\":-1}", "{\"set\":\"level\",\"value\":\"40\"}", "{\"set\":\"level\",\"value\":40,\"mode\":\"off\"}",
+        "{\"set\":\"mode\",\"value\":\"cycle\"}", "{\"set\":\"eq\",\"band\":8,\"value\":0}", "{\"set\":\"eq\",\"band\":0,\"value\":6.1}",
+        "{\"set\":\"setting\",\"name\":\"nope\",\"value\":true}", "{\"set\":\"device\",\"id\":\"phone\",\"value\":true}",
+        "{\"set\":\"wind\",\"value\":true} {\"set\":\"wind\",\"value\":false}",
+    ] { assert why(line) != "" }
+}
+
+test "changes are written the way PROTOCOL.md says" {
+    assert protocol.order_line(.SetMode(.Custom)) == "{\"set\":\"mode\",\"value\":\"custom\"}\n"
+    assert protocol.order_line(.SetSwitch { index: 1, on: true }) == "{\"set\":\"setting\",\"name\":\"spatial\",\"value\":true}\n"
+    assert protocol.order_line(.SetGain { band: 2, gain: -35 }) == "{\"set\":\"eq\",\"band\":2,\"value\":-3.5}\n"
+    assert protocol.order_line(.SetDevice { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, on: false }) == "{\"set\":\"device\",\"id\":\"02:00:00:00:00:01\",\"value\":false}\n"
+}
+
+test "gains survive the trip through decibels" {
+    for step in 0..121 {
+        let tenths = step.to_i64() - 60
+        let line = "{\"type\":\"hello\",\"protocol\":1,\"audio_sink\":\"\",\"presets\":[{\"name\":\"x\",\"eq_db\":[${tenths.to_f64() / 10.0},0,0,0,0,0,0,0]}]}"
+        let .Some(.Hello { presets, .. }) = protocol.parse_news(std.bytes.of_str(line)) else { assert false; return }
+        assert presets[0].gains[0] == tenths
+    }
+}
+
+test "another version is named, and nonsense is ignored" {
+    assert protocol.parse_news(std.bytes.of_str("{\"type\":\"hello\",\"protocol\":2,\"all\":\"new\"}")) == .Some(.Stranger { protocol: 2 })
+    for line in ["", "nonsense", "{\"type\":\"weather\"}", "{\"type\":\"state\"}"] { assert protocol.parse_news(std.bytes.of_str(line)) is .None }
+}
+
+/// Everything a reading can hold.
+priv fn reading() -> protocol.State {
+    protocol.State {
+        model: "M5AEBT Black", firmware: "6.21.5", writable: true, battery: 50, charging: true, worn: true, codec: "aptX HD",
+        mode: .Custom, level: 40, wind: true,
+        on: [.Some(true), .Some(false), .None, .Some(true), .Some(false), .Some(true), .None, .Some(false), .Some(true)],
+        gains: [-60, -35, -1, 0, 1, 6, 25, 60], multipoint: .Some(true),
+        devices: [
+            protocol.Device { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 0] }, name: "desk", joined: .Playing, here: true }
+            protocol.Device { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, name: "phone", joined: .Connected, here: false }
+            protocol.Device { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 2] }, name: "tablet", joined: .Away, here: false }
+        ],
+    }
+}
+
+test "a reading arrives as it was sent, whole or not" {
+    for s in [reading(), protocol.State { model: "M5AEBT", battery: 7 }] {
+        let line = std.json.encode(protocol.state_line(s, 3))
+        assert protocol.parse_news(std.bytes.of_str(line)) == .Some(.State { state: s.clone(), done: 3 })
+    }
+}
+
+test "every change arrives as it was asked" {
+    let changes: Vec<protocol.Change> = [
+        .SetMode(.Off), .SetMode(.Adaptive), .SetMode(.Custom), .SetLevel(0), .SetLevel(100), .SetWind(true), .SetMultipoint(false),
+        .SetDevice { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, on: true },
+    ]
+    for index in 0..protocol.SETTINGS.len() { changes.push(.SetSwitch { index, on: true }) }
+    for gain in [-60i64, -35, -1, 0, 1, 6, 60] { changes.push(.SetGain { band: 7, gain }) }
+    for c in changes { assert protocol.parse_order(protocol.order_line(c))? == c }
+}
+
+test "gains print the way they parse" (seed: u64, mut t: std.Tape) {
+    let g = t.pick(121).to_i64() - 60
+    assert protocol.parse_gain(protocol.show_gain(g))? == g
+}

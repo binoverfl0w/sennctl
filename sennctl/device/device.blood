@@ -1,0 +1,37 @@
+/// Finding the headset, and saying what went wrong with it.
+namespace sennctl.device
+
+/// Finds the paired headset's address.
+pub fn find() -> protocol.Address needs { std.sys.Env, std.sys.Process } fails { sennctl.link.Error } {
+    let text = std.sys.Env.var("SENNCTL_ADDRESS") ?? {
+        let out = try {
+            std.sys.Process.run_status(std.sys.Command {
+                program: "bluetoothctl", args: ["devices"], cwd: "", stdout: .Capture, stderr: .Null,
+                timeout_ns: 5_000_000_000,
+            })?.stdout
+        } catch { std.sys.IoError { .. } => fail .NotPaired }
+        let .Some(found) = sennctl.rfcomm.find_address(out) else { fail .NotPaired }
+        found
+    }
+    let .Some(found) = protocol.parse_address(text) else { fail .NotPaired }
+    found
+}
+
+/// An error as people should read it.
+pub fn explain(e: sennctl.link.Error) -> str {
+    match e {
+        .NotPaired => "no paired MOMENTUM 5 found (pair it first, or set SENNCTL_ADDRESS)",
+        .Unreachable { code } if code == sennctl.rfcomm.EBUSY => "another program is controlling the headset (the terminal interface, or the bar's popup)",
+        .Unreachable { code } => "cannot reach the headset: is it on and connected? (error $code)",
+        .Timeout => "the headset did not answer in time",
+        .Lost { .. } => "the connection to the headset was lost",
+        .Rejected { .. } => "the headset refused that in its current state",
+        .Refused { .. } => "sennctl never sends that command",
+        .BadReply { .. } => "the headset sent a reply sennctl does not understand",
+        .ReadOnly => "read only: settings are only changed on firmware ${sennctl.headset.FIRMWARE}",
+        .NoDevice => "no paired device matches that ('sennctl devices' lists them)",
+        .ThisComputer => "that is this computer; disconnect it from the Bluetooth menu instead",
+        .Playing => "that device is playing: stop the sound there first",
+        .Full => "no free connection: disconnect a device first (or turn Multipoint on, if it is off)",
+    }
+}

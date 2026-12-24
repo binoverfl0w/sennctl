@@ -1,0 +1,62 @@
+/// `sennctl serve`: one connection for another program to use. It prints what the headset holds and
+/// reads what to change, one JSON object a line. PROTOCOL.md describes the lines.
+namespace sennctl.serve
+
+/// PipeWire's name for the headset's output.
+pub fn sink_of(address: protocol.Address) -> str { "bluez_output.${address.show().replace(":", "_")}.1" }
+
+/// Whether somebody still reads.
+priv fn say(line: protocol.Line) -> bool needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out_or_broken_pipe("${std.json.encode(line)}\n")? } catch { std.sys.IoError { .. } => false }
+}
+
+/// For when there is no headset to serve at all.
+pub fn give_up(text: str) needs { std.sys.Stdio } {
+    let _ = say(protocol.hello_line("", [])) && say(.Trouble { done: 0, text: text.clone() })
+}
+
+/// Serves until the input ends; changes read before that are still made.
+pub fn open(shared: str, presets: str, sink: str) needs {
+    sennctl.link.Link, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio,
+} {
+    if !say(protocol.hello_line(sink, sennctl.presets.all(sennctl.presets.load(presets)))) { return }
+    let changes = std.sync.Channel.unbounded<protocol.Change>()
+    let news = std.sync.Channel.unbounded<sennctl.session.News>()
+    let bad = std.sync.Atomic.new<u64>(0)
+    scope {
+        let worker = fork { sennctl.session.tend(changes, news, shared) }
+        let printer = fork { report(news, bad) }
+        read_orders(changes, bad)
+        changes.close()
+        std.tasks.Task.join_ok(move worker)
+        news.close()
+        std.tasks.Task.join_ok(move printer)
+    }
+    std.sync.Channel.release(move changes)
+    std.sync.Channel.release(move news)
+}
+
+priv fn read_orders(changes: std.sync.Channel<protocol.Change>, bad: std.sync.Atomic<u64>) needs { std.sys.Stdio } {
+    let r = std.io.StdinLineReader.new(std.io.Options {})
+    while true {
+        let line = try { r.next_line()? } catch { _ => .None }
+        let .Some(text) = line else { return }
+        if text.trim() == "" { continue }
+        try { let _ = changes.try_send(protocol.parse_order(text)?) } catch {
+            protocol.Invalid { message } => {
+                let _ = bad.fetch_add(1, .AcqRel)
+                let _ = say(.Rejected { text: message })
+            }
+        }
+    }
+}
+
+priv fn report(news: std.sync.Channel<sennctl.session.News>, bad: std.sync.Atomic<u64>) needs { std.sys.Stdio } {
+    while true {
+        let m = news.recv() catch { _ => return }
+        let _ = match move m {
+            .State { state, done } => say(protocol.state_line(state, done + bad.load(.Acquire)))
+            .Trouble { text, done } => say(.Trouble { done: done + bad.load(.Acquire), text })
+        }
+    }
+}

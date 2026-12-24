@@ -1,0 +1,30 @@
+namespace sennctl.serve
+
+test "a session: hello, what is there, what was changed, and the end of the input ends it" {
+    provide { sennctl.fake.Headset, std.sys.Stdio.Capture, std.sys.SystemFs, std.tasks.PoolTasks } {
+        std.sys.Stdio.CaptureControl.feed_text("{\"set\":\"level\",\"value\":40}\nnonsense\n\n{\"set\":\"eq\",\"band\":7,\"value\":2.5}\n")
+        open("", "", "speaker")
+        let lines: Vec<protocol.Line> = []
+        for text in std.sys.Stdio.CaptureControl.stdout_text()?.lines() {
+            if text != "" { lines.push(std.json.decode<protocol.Line>(text)?) }
+        }
+        let .Hello { protocol: version, audio_sink, presets } = lines[0].clone() else { assert false; return }
+        assert version == protocol.VERSION && audio_sink == "speaker" && presets[1].eq_db == [-3.5, -1.0, 1.0, 0.6, -1.0, -0.5, -0.5, 3.0]
+        let refused: u64 = 0
+        for l in lines { if l is .Rejected { .. } { refused += 1 } }
+        assert refused == 1
+        // Three lines were handled: two changes, and one that was refused.
+        let .State { done, mode, level, eq_db, writable, devices, settings, .. } = lines[lines.len() - 1].clone() else { assert false; return }
+        assert done == 3 && writable && mode == "custom" && level == 40 && eq_db[7] == 2.5
+        assert settings.len() == 9 && devices.len() == 3 && devices[0].this_computer
+    }
+}
+
+test "without a headset it still says hello, and why" {
+    provide { std.sys.Stdio.Capture } {
+        give_up("none here")
+        let lines = std.sys.Stdio.CaptureControl.stdout_text()?.lines()
+        assert std.json.decode<protocol.Line>(lines[0])? is .Hello { .. }
+        assert std.json.decode<protocol.Line>(lines[1])? == .Trouble { done: 0, text: "none here" }
+    }
+}

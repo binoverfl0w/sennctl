@@ -1,0 +1,279 @@
+/// What the popup shows and how it answers to clicks and drags. No drawing and no I/O here.
+namespace popup
+
+/// The popup closes this long after another window takes over, so brushing past its edge is harmless.
+pub const LINGER_NS: u64 = 1_500_000_000
+/// Turning Multipoint off takes a second click within this time.
+pub const SURE_NS: u64 = 4_000_000_000
+/// How long a device gets to connect or leave.
+pub const JOIN_NS: u64 = 12_000_000_000
+/// What fits in the popup; `sennctl eq` and `sennctl devices` list the rest.
+pub const PRESETS: u64 = 10
+pub const DEVICES: u64 = 3
+/// A drag moves gains in half decibels.
+const GAIN_STEP: i64 = 5
+
+/// What the lower half shows.
+@derive(Copy, Eq, Show)
+pub enum Page { Sound, Settings, Devices }
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Show { page: Page }
+    NextPage
+    /// A new frame: time for animation and for news from the headset.
+    Tick
+    Focus { on: bool }
+    PickMode { mode: protocol.Mode }
+    CycleMode
+    Level { level: u64 }
+    Nudge { up: bool }
+    Wind
+    Flip { index: u64 }
+    Gain { band: u64, gain: i64 }
+    /// The hand left the equalizer.
+    Drop
+    Preset { index: u64 }
+    Multipoint
+    Device { index: u64 }
+    Quit
+}
+
+/// A device that was asked to connect or leave.
+@derive(Eq, Show)
+pub struct Joining { pub address: protocol.Address, pub on: bool, pub until: u64 }
+
+pub struct Pop {
+    pub s: protocol.State
+    pub loaded: bool = false
+    pub page: Page = .Sound
+    pub trouble: str = ""
+    /// The band under the hand.
+    pub held: Option<u64> = .None
+    /// Set while another window has the focus: when to give up and close.
+    pub leave_at: Option<u64> = .None
+    pub presets: Vec<protocol.Preset> = []
+    /// Set after the first click on Multipoint: until when a second one turns it off.
+    pub sure_until: Option<u64> = .None
+    pub joining: Option<Joining> = .None
+    pub music: Music = Music {}
+    /// Changes handed to the headset task so far, and those not handed over yet.
+    pub sent: u64 = 0
+    pub outbox: Vec<protocol.Change> = []
+}
+
+pub fn Pop.new() -> Pop { Pop { s: protocol.State {} } }
+
+pub fn Pop.live(p: Pop) -> bool { p.loaded && p.s.writable }
+
+priv fn want(mut p: Pop, move c: protocol.Change) {
+    p.outbox.push(move c)
+    p.sent += 1
+}
+
+priv fn set_level(mut p: Pop, level: u64) {
+    let l = std.num.min(level, 100)
+    if p.s.level == l && p.s.mode is .Custom { return }
+    p.s.level = l
+    // The headset only obeys the level in custom mode, and `apply` switches to it.
+    p.s.mode = .Custom
+    want(mut p, .SetLevel(l))
+}
+
+priv fn set_gain(mut p: Pop, band: u64, gain: i64) {
+    if band >= p.s.gains.len() { return }
+    let g = std.num.clamp(gain, 0 - protocol.MAX_GAIN, protocol.MAX_GAIN)
+    if p.s.gains[band] == g { return }
+    p.s.gains[band] = g
+    want(mut p, .SetGain { band, gain: g })
+}
+
+/// Applies one message; the screen shows the wish at once and the headset confirms it later.
+/// Returns whether the popup should close.
+pub fn update(mut p: Pop, m: Msg, now_ns: u64) -> bool {
+    match m {
+        .Quit => return true,
+        .Tick => {
+            p.music.tick(now_ns)
+            if p.sure_until is .Some(at) && now_ns >= at { p.sure_until = .None }
+            if p.joining is .Some(j) && (now_ns >= j.until || arrived(p.s, j)) { p.joining = .None }
+            return if p.leave_at is .Some(at) { now_ns >= at } else { false }
+        }
+        .Focus(on) => { p.leave_at = if on { .None } else { .Some(now_ns + LINGER_NS) }; return false }
+        .Drop => { p.held = .None; return false }
+        .Show(page) => { p.page = page; p.sure_until = .None; return false }
+        .NextPage => {
+            p.page = match p.page { .Sound => .Settings, .Settings => .Devices, .Devices => .Sound }
+            p.sure_until = .None
+            return false
+        }
+        _ => {}
+    }
+    if !p.live() { return false }
+    match m {
+        .PickMode(mode) => if p.s.mode != mode { p.s.mode = mode; want(mut p, .SetMode(mode)) },
+        .CycleMode => {
+            let mode = protocol.next_mode(p.s.mode)
+            p.s.mode = mode
+            want(mut p, .SetMode(mode))
+        }
+        .Level(level) => set_level(mut p, level),
+        .Nudge(up) => {
+            let l = p.s.level
+            set_level(mut p, if up { l + 5 } else if l < 5 { 0 } else { l - 5 })
+        }
+        .Wind => { let on = !p.s.wind; p.s.wind = on; want(mut p, .SetWind(on)) }
+        .Flip(index) => if (p.s.on.get_cloned(index) ?? .None) is .Some(on) {
+            p.s.on[index] = .Some(!on)
+            want(mut p, .SetSwitch { index, on: !on })
+        },
+        .Gain { band, gain } => { p.held = .Some(band); set_gain(mut p, band, gain) }
+        .Preset(index) => {
+            if index < p.presets.len() {
+                let gains = p.presets[index].gains
+                for band in 0..protocol.BANDS { set_gain(mut p, band, gains[band]) }
+            }
+        }
+        .Multipoint => if p.s.multipoint is .Some(on) {
+            if on && p.sure_until is .None { p.sure_until = .Some(now_ns + SURE_NS); return false }
+            p.sure_until = .None
+            p.s.multipoint = .Some(!on)
+            want(mut p, .SetMultipoint(!on))
+        },
+        .Device(index) => if p.can_switch(index) {
+            let address = p.s.devices[index].address
+            let on = p.s.devices[index].joined is .Away
+            p.joining = .Some(Joining { address, on, until: now_ns + JOIN_NS })
+            want(mut p, .SetDevice { address, on })
+        },
+        _ => {}
+    }
+    false
+}
+
+priv fn arrived(s: protocol.State, j: Joining) -> bool {
+    let .Some(i) = s.device_at(j.address) else { return true }
+    j.on == !(s.devices[i].joined is .Away)
+}
+
+/// Whether a click on the device can do anything: this computer stays, a playing device is not let
+/// go, and a new one needs a free place.
+pub fn Pop.can_switch(p: Pop, index: u64) -> bool {
+    if index >= p.s.devices.len() || p.joining is .Some(_) { return false }
+    if p.s.devices[index].here { return false }
+    match p.s.devices[index].joined { .Away => p.s.has_room(), .Connected => true, .Playing => false }
+}
+
+/// The devices worth a chip: this computer, then whoever is connected, then the rest.
+pub fn shown_devices(s: protocol.State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for rank in 0..3 {
+        for i in 0..s.devices.len() {
+            let r: u64 = if s.devices[i].here { 0 } else if s.devices[i].joined is .Away { 2 } else { 1 }
+            if r == rank && out.len() < DEVICES { out.push(i) }
+        }
+    }
+    out
+}
+
+/// The line under the devices.
+pub fn devices_note(p: Pop) -> str {
+    if p.sure_until is .Some(_) { return "one device will drop: click again" }
+    if p.joining is .Some(j) && p.s.device_at(j.address) is .Some(i) {
+        return "${if j.on { "connecting" } else { "leaving" }} ${protocol.short(p.s.devices[i].name, 16)}"
+    }
+    if p.s.devices.len() > DEVICES { "+${p.s.devices.len() - DEVICES} more" } else { "" }
+}
+
+/// Takes what `sennctl` reports. Older news would undo what the hand just did.
+pub fn hear(mut p: Pop, move m: protocol.News) {
+    match move m {
+        .Hello { presets, .. } => p.presets = move presets
+        .State { state, done } => if done == p.sent { p.s = move state; p.loaded = true; p.trouble = "" }
+        .Trouble { text } => p.trouble = move text
+        .Stranger { .. } => {}
+    }
+}
+
+/// How much of the world gets through, 0 to 1. It drives every colour and wave of the scene.
+pub fn openness(s: protocol.State) -> f32 {
+    match s.mode {
+        .Custom => s.level.to_f32() / 100.0,
+        .Adaptive => 0.12,
+        .Off => 0.5,
+    }
+}
+
+pub fn headline(p: Pop) -> str {
+    if !p.loaded { return if p.trouble == "" { "Tuning in…" } else { "No signal" } }
+    match p.s.mode {
+        .Off => "Just headphones",
+        .Adaptive => "Following the room",
+        .Custom => {
+            let l = p.s.level
+            if l == 0 { "Total hush" } else if l < 25 { "Deep quiet" } else if l < 45 { "Softened" }
+            else if l <= 55 { "In between" } else if l < 80 { "Letting it in" } else { "Wide open" }
+        }
+    }
+}
+
+pub fn detail(p: Pop) -> str {
+    if p.trouble != "" { return p.trouble.clone() }
+    if !p.loaded { return "asking the headphones" }
+    if !p.s.writable { return "read only: firmware ${p.s.firmware} is untested" }
+    match p.s.mode {
+        .Off => "noise control is off",
+        .Adaptive => "noise cancelling adapts by itself",
+        .Custom => protocol.describe_level(p.s.level),
+    }
+}
+
+/// Names short enough to stand under an icon, in the order of `protocol.SETTINGS`.
+pub fn chip_label(index: u64) -> str {
+    let names: [str; 9] = [
+        "Bass", "Spatial", "Head track", "Auto pause", "Aware pause", "Touch", "Answer", "Comfort", "Battery",
+    ]
+    if index < 9 { names[index].clone() } else { "" }
+}
+
+/// What a setting does, for the line under the icons.
+pub fn setting_note(index: u64) -> str {
+    let notes: [str; 9] = [
+        "Bass boost: more low end", "Spatial audio: sound from all around you", "Head tracking: spatial sound stays put when you turn",
+        "Smart pause: stops when you take them off", "Pauses the music while you listen to the room", "Taps and swipes on the ear cup",
+        "Answers calls by itself", "Comfort calls: easier on the ears", "Battery protection: gentler charging",
+    ]
+    if index < 9 { notes[index].clone() } else { "" }
+}
+
+/// What a click on a device would do, or why it does nothing.
+pub fn device_hint(p: Pop, index: u64) -> str {
+    if index >= p.s.devices.len() { return "" }
+    if p.s.devices[index].here { return "this computer" }
+    match p.s.devices[index].joined {
+        .Connected => "click to disconnect"
+        .Playing => "playing, so it stays connected"
+        .Away => if p.s.has_room() { "click to connect" } else { "disconnect another one first" }
+    }
+}
+
+// ---- where the hand is ----
+
+/// The band whose column holds `ratio`, 0 at the left edge and 1 at the right.
+pub fn band_at(ratio: f32) -> u64 {
+    let n = protocol.BANDS
+    std.num.min((ui.clamp01(ratio) * n.to_f32()).to_u64(), n - 1)
+}
+
+/// The gain at `ratio`, 0 at the top. `margin` is the share of the height kept free at each end.
+pub fn gain_at(ratio: f32, margin: f32) -> i64 {
+    let inner = ui.clamp01((ratio - margin) / (1.0 - 2.0 * margin))
+    let steps = std.f32.round((1.0 - 2.0 * inner) * (protocol.MAX_GAIN / GAIN_STEP).to_f32())
+    steps.to_i64() * GAIN_STEP
+}
+
+/// A level from a drag, with a soft catch at neutral.
+pub fn level_at(ratio: f32) -> u64 {
+    let l = std.f32.round(ui.clamp01(ratio) * 100.0).to_u64()
+    if l >= 48 && l <= 52 { 50 } else { l }
+}

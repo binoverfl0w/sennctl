@@ -1,0 +1,40 @@
+/// Bluetooth addresses.
+namespace protocol
+
+/// A Bluetooth address, first pair first.
+@derive(Copy, Eq, Show)
+pub struct Address { pub bytes: [u8; 6] }
+
+/// Reads `AA:BB:CC:DD:EE:FF`.
+pub fn parse_address(text: str) -> Option<Address> {
+    let parts = text.trim().split(":")
+    if parts.len() != 6 { return .None }
+    let bytes: [u8; 6] = [0; 6]
+    for i in 0..6 {
+        let p = parts[i].clone()
+        if p.len() != 2 { return .None }
+        let .Some(hi) = hex_digit(p.byte(0)) else { return .None }
+        let .Some(lo) = hex_digit(p.byte(1)) else { return .None }
+        bytes[i] = hi * 16 + lo
+    }
+    .Some(Address { bytes })
+}
+
+/// The other way round, in capitals as BlueZ writes it.
+pub fn Address.show(a: Address) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..6 {
+        if i > 0 { out.push(":") }
+        out.push_byte(digits.byte((a.bytes[i] / 16).to_u64()))
+        out.push_byte(digits.byte((a.bytes[i] % 16).to_u64()))
+    }
+    out
+}
+
+priv fn hex_digit(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { return .Some(c - 'A' + 10) }
+    .None
+}

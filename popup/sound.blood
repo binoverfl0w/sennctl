@@ -1,0 +1,188 @@
+/// What this computer is playing to the headphones, as five loudness levels fifty times a second.
+/// The sound itself is thrown away as soon as it is measured.
+namespace popup
+
+const RATE: u64 = 16_000
+/// Samples in one measurement: 20 ms.
+const BLOCK: u64 = 320
+const BLOCK_NS: u64 = 20_000_000
+pub const TONES: u64 = 5
+/// How far back the waves remember, in measurements.
+pub const PAST: u64 = 48
+/// About what Bluetooth and the headphones add before the sound is heard. An estimate.
+const LATE_NS: u64 = 160_000_000
+/// Without a measurement for this long, nothing is playing.
+const SILENT_NS: u64 = 300_000_000
+
+/// Loudness from bass to treble, 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Levels { pub tones: [f32; 5] }
+
+/// Splits the sound at 120, 400, 1200 and 3500 Hz with plain low-pass filters.
+pub struct Meter {
+    once: [f32; 4] = [0.0; 4]
+    twice: [f32; 4] = [0.0; 4]
+    energy: [f32; 5] = [0.0; 5]
+    count: u64 = 0
+    /// The loudest lately, so quiet music moves the waves too.
+    top: [f32; 5] = [0.0; 5]
+    /// The first half of a sample that was cut in two.
+    half: Option<u8> = .None
+}
+
+const PULL: [f32; 4] = [0.0460, 0.1454, 0.3758, 0.7470]
+
+priv fn take(mut m: Meter, x: f32) {
+    let below: f32 = 0.0
+    for i in 0..4 {
+        m.once[i] += PULL[i] * (x - m.once[i])
+        m.twice[i] += PULL[i] * (m.once[i] - m.twice[i])
+        let tone = m.twice[i] - below
+        m.energy[i] += tone * tone
+        below = m.twice[i]
+    }
+    m.energy[4] += (x - below) * (x - below)
+    m.count += 1
+}
+
+priv fn finish(mut m: Meter) -> Levels {
+    let out: [f32; 5] = [0.0; 5]
+    let loud: [f32; 5] = [0.0; 5]
+    let most: f32 = 0.0
+    for i in 0..5 {
+        loud[i] = std.f32.sqrt(m.energy[i] / m.count.to_f32())
+        // Forgets half of it in about three seconds.
+        m.top[i] = std.num.max(loud[i], m.top[i] * 0.9955)
+        most = std.num.max(most, m.top[i])
+        m.energy[i] = 0.0
+    }
+    // The floor keeps hiss, and tones the music hardly has, from filling the screen.
+    let floor = std.num.max(0.003, most * 0.08)
+    for i in 0..5 { out[i] = if most < 0.0005 { 0.0 } else { std.f32.pow(ui.clamp01(loud[i] / std.num.max(m.top[i], floor)), 1.4) } }
+    m.count = 0
+    Levels { tones: out }
+}
+
+/// Takes 16-bit samples, however they were cut up.
+pub fn Meter.feed(mut m: Meter, bytes: [u8], mut out: Vec<Levels>) {
+    for b in bytes {
+        let .Some(low) = m.half else { m.half = .Some(b); continue }
+        m.half = .None
+        let raw = low.to_i32() | (b.to_i32() << 8)
+        take(mut m, (if raw >= 32_768 { raw - 65_536 } else { raw }).to_f32() / 32_768.0)
+        if m.count == BLOCK { out.push(finish(mut m)) }
+    }
+}
+
+/// Listens to the last of `sinks` until `levels` closes. The stream is passive, so it never wakes the
+/// headphones, and is marked as a monitor, so they do not think somebody wants their microphone.
+pub fn listen(sinks: std.sync.Channel<str>, levels: std.sync.Channel<Levels>) needs { std.sys.Process, std.sys.Clock } {
+    let meter = Meter {}
+    let sink = ""
+    while !levels.is_closed() {
+        while sinks.try_recv() is .Ok(s) { sink = s }
+        if sink != "" {
+            let _ = try { follow(sink, mut meter, levels)?; true } catch { std.sys.IoError { .. } => false }
+        }
+        // Not known yet, or not there: the headphones may be on the phone only. Look again in a while.
+        let turns: u64 = if sink == "" { 1 } else { 20 }
+        for turn in 0..turns {
+            if levels.is_closed() { return }
+            std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 })
+        }
+    }
+}
+
+priv fn follow(sink: str, mut meter: Meter, levels: std.sync.Channel<Levels>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    // `setpriv` ends the recorder with the popup, even when the popup is killed.
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: "setpriv"
+        args: ["--pdeathsig", "TERM", "pw-record", "--raw", "--target", sink.clone(), "--rate", "$RATE", "--channels", "1",
+            "--format", "s16", "--latency", "20ms", "-P",
+            "{ stream.capture.sink=true stream.monitor=true node.passive=true node.dont-fallback=true node.dont-reconnect=true }", "-"]
+        cwd: "", stdout: .Capture, stderr: .Null, timeout_ns: 0
+    }, options)?
+    let bytes = std.bytes.Bytes.new()
+    let ready: Vec<Levels> = []
+    let result = try {
+        while !levels.is_closed() {
+            bytes.clear()
+            // No sound for a moment comes back as an error of its own.
+            let n = child.read_stdout_within(mut bytes, 100_000_000) catch {
+                std.sys.IoError { kind, .. } if kind is .TimedOut => 0
+                _ => ?
+            }
+            if n == 0 && child.try_wait()? is .Some(_) { break }
+            meter.feed(bytes, mut ready)
+            for l in ready { let _ = levels.try_send(l) }
+            ready.clear()
+        }
+        Option<std.sys.IoError>.None
+    } catch { e => .Some(e) }
+    child.abort()
+}
+
+// ---- in the popup ----
+
+/// The last second of music, ready to draw.
+pub struct Music {
+    /// Newest first, `TONES` values each.
+    pub past: Vec<f32> = []
+    /// How far the newest one has aged, in measurements: keeps the waves gliding between them.
+    pub age: f32 = 0.0
+    pub playing: bool = false
+    waiting: Vec<Levels> = []
+    due: Vec<u64> = []
+    last_due: u64 = 0
+    /// When the newest one shown was due.
+    since: u64 = 0
+}
+
+/// Takes one measurement, to be shown when it is heard.
+pub fn Music.hear(mut m: Music, l: Levels, now_ns: u64) {
+    // They come in bunches; spread them out evenly again.
+    let next = if m.last_due > now_ns && m.last_due < now_ns + LATE_NS * 2 { m.last_due + BLOCK_NS } else { now_ns + LATE_NS }
+    m.waiting.push(l)
+    m.due.push(next)
+    m.last_due = next
+}
+
+priv fn push_past(mut m: Music, tones: [f32; 5]) {
+    let next: Vec<f32> = []
+    for i in 0..TONES {
+        // Up at once, down gently.
+        let before = if m.past.len() > i { m.past[i] } else { 0.0 }
+        next.push(std.num.max(tones[i], before * 0.86))
+    }
+    for i in 0..std.num.min(m.past.len(), (PAST - 1) * TONES) { next.push(m.past[i]) }
+    m.past = move next
+}
+
+/// Moves on to `now_ns`.
+pub fn Music.tick(mut m: Music, now_ns: u64) {
+    let used: u64 = 0
+    while used < m.due.len() && m.due[used] <= now_ns { used += 1 }
+    for i in 0..used { push_past(mut m, m.waiting[i].tones) }
+    if used > 0 {
+        let shown = m.due[used - 1]
+        let (rest, times): (Vec<Levels>, Vec<u64>) = ([], [])
+        for i in used..m.due.len() { rest.push(m.waiting[i]); times.push(m.due[i]) }
+        m.waiting = move rest
+        m.due = move times
+        m.since = shown
+    }
+    m.age = if m.since == 0 || now_ns < m.since { 0.0 } else { std.num.min((now_ns - m.since).to_f32() / BLOCK_NS.to_f32(), 2.0) }
+    let loud: f32 = 0.0
+    for i in 0..std.num.min(m.past.len(), TONES * 20) { loud = std.num.max(loud, m.past[i]) }
+    m.playing = m.since > 0 && now_ns < m.since + SILENT_NS && loud > 0.02
+}
+
+/// How loud `tone` was `back` measurements ago.
+pub fn Music.at(m: Music, tone: u64, back: f32) -> f32 {
+    let x = std.num.max(back - m.age, 0.0)
+    let i = x.to_u64()
+    let a = if (i + 1) * TONES <= m.past.len() { m.past[i * TONES + tone] } else { 0.0 }
+    let b = if (i + 2) * TONES <= m.past.len() { m.past[(i + 1) * TONES + tone] } else { 0.0 }
+    std.f32.lerp(a, b, x - i.to_f32())
+}

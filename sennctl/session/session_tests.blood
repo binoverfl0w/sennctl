@@ -1,0 +1,6 @@
+namespace sennctl.session
+
+test "holding a key sends only the last value" {
+    let got = squash([.SetLevel(5), .SetGain { band: 1, gain: 5 }, .SetLevel(10), .SetGain { band: 2, gain: 5 }, .SetLevel(15)])
+    assert got == [.SetGain { band: 1, gain: 5 }, .SetGain { band: 2, gain: 5 }, .SetLevel(15)]
+}

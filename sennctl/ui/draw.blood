@@ -1,0 +1,100 @@
+/// The picture of the terminal interface.
+namespace sennctl.ui
+
+priv fn bar(level: u64, cells: u64) -> str {
+    let at = level * (cells - 1) / 100
+    let out = ""
+    for i in 0..cells { out.push(if i == at { "●" } else { "─" }) }
+    out
+}
+
+priv fn control(mut v: tui.View<Msg>, u: Ui, row: u64, label: str, value: str, lit: bool) {
+    let th = v.theme()
+    let here = u.panel is .Controls && u.row == row
+    let ground = if here { th.selected } else { tui.Color {} }
+    v.row_keyed("row$row", width: .Fill, gap: 1, background: ground, padding: .x(1)) { v =>
+        v.on_click(.PickRow(row))
+        v.text(if here { "›" } else { " " }, foreground: th.accent.foreground)
+        v.text(label, width: .fixed(22), foreground: th.text.foreground)
+        v.text(value, foreground: if lit { th.accent.foreground } else { th.quiet.foreground }, bold: lit)
+    }
+}
+
+/// One line of the equalizer graph: the mark for every band at `line` (4 is 0 dB, 1.5 dB each).
+priv fn mark(gain: i64, line: i64) -> str {
+    let at = (4 - line) * 15
+    if at == 0 { return "━━" }
+    if at > 0 && gain >= at - 7 { return "██" }
+    if at < 0 && gain <= at + 7 { return "██" }
+    "  "
+}
+
+pub fn draw(u: Ui, mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let s = u.s.clone()
+    v.col(width: .Fill, height: .Fill, background: th.base, padding: .xy(2, 1), gap: 1) { v =>
+        v.row(width: .Fill, gap: 2) { v =>
+            v.text("MOMENTUM 5", foreground: th.title.foreground, bold: true)
+            if u.loaded {
+                let low = s.battery <= 15 && !s.charging
+                v.text("${s.battery}%", foreground: if low { th.danger.foreground } else { th.ok.foreground }, bold: true)
+                if s.charging { v.text("plugged in", foreground: th.quiet.foreground) }
+                v.text(s.codec, foreground: th.quiet.foreground)
+                v.text(if s.worn { "worn" } else { "not worn" }, foreground: th.quiet.foreground)
+            } else if u.trouble.len() == 0 {
+                v.text("connecting...", foreground: th.quiet.foreground)
+            }
+        }
+        if u.trouble.len() > 0 { v.text(u.trouble, foreground: th.danger.foreground) }
+        else if u.loaded && !s.writable {
+            v.text("read only: firmware ${s.firmware} has not been checked", foreground: th.warn.foreground)
+        }
+        if u.loaded {
+            v.row(width: .Fill, gap: 3) { v =>
+                v.col(width: .fixed(52)) { v =>
+                    control(mut v, u, ROW_MODE, "Noise control", s.mode.name(), !(s.mode is .Off))
+                    let custom = s.mode is .Custom
+                    control(mut v, u, ROW_LEVEL, "  quiet ↔ aware", bar(s.level, 21), custom)
+                    control(mut v, u, ROW_WIND, "Wind reduction", if s.wind { "on" } else { "off" }, s.wind)
+                    let all = sennctl.headset.switches()
+                    for i in 0..all.len() {
+                        let on = s.on.get_cloned(i) ?? .None
+                        let text = match on { .Some(true) => "on", .Some(false) => "off", .None => "unavailable" }
+                        control(mut v, u, FIRST_SWITCH + i, all[i].label, text, on is .Some(true))
+                    }
+                    let multi = if u.sure { "off drops a device: again?" }
+                        else { match s.multipoint { .Some(true) => "on", .Some(false) => "off", .None => "unavailable" } }
+                    control(mut v, u, row_multipoint(), "Multipoint", multi, s.multipoint == .Some(true))
+                    for i in 0..s.devices.len() {
+                        let d = s.devices[i].clone()
+                        control(mut v, u, row_multipoint() + 1 + i, "  ${protocol.short(d.name, 18)}",
+                            if d.here { "this computer" } else { sennctl.text.describe_device(d) }, !(d.joined is .Away))
+                    }
+                }
+                v.col(width: .fixed(56)) { v =>
+                    let here = u.panel is .Equalizer
+                    let name = match protocol.matching(u.presets, s.gains) { .Some(i) => ": ${u.presets[i].name}", .None => "" }
+                    v.text("Equalizer (dB)$name", foreground: if here { th.accent.foreground } else { th.quiet.foreground }, bold: here)
+                    v.row(gap: 1) { v =>
+                        for band in 0..s.gains.len() {
+                            let picked = here && u.band == band
+                            let ink = if picked { th.accent.foreground } else { th.text.foreground }
+                            v.col_keyed("band$band", width: .fixed(6), background: if picked { th.selected } else { tui.Color {} }) { v =>
+                                v.on_click(.PickBand(band))
+                                for line in 0..9 {
+                                    v.text(mark(s.gains[band], line.to_i64()), width: .Fill, align: .Center, foreground: ink)
+                                }
+                                v.text(protocol.show_gain(s.gains[band]), width: .Fill, align: .Center, foreground: ink)
+                                v.text(protocol.BAND_NAMES[band], width: .Fill, align: .Center, foreground: th.quiet.foreground)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.spacer(.Fill, .Fill)
+        let keys = if u.panel is .Controls { "↑↓ choose   ←→ change   space toggle   tab equalizer   q quit" }
+            else { "←→ band   ↑↓ gain   p next preset   tab controls   q quit" }
+        v.text(keys, foreground: th.quiet.foreground)
+    }
+}

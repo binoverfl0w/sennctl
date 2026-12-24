@@ -1,0 +1,70 @@
+/// Carries out one command.
+namespace sennctl.run
+
+priv fn apply_curve(mut s: protocol.State, gains: [i64]) needs { sennctl.link.Link } fails { sennctl.link.Error } {
+    for band in 0..gains.len() { sennctl.headset.apply(mut s, .SetGain { band, gain: gains[band] })? }
+}
+
+/// Runs one command-line request and returns what to print. The reading goes to the file `shared`;
+/// saved equalizer curves are in the file `presets`.
+pub fn command(c: sennctl.cli.Command, shared: str, presets: str) -> str
+    needs { sennctl.link.Link, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { sennctl.link.Error, sennctl.presets.NotSaved, sennctl.cli.BadUsage, std.sys.IoError } {
+    let list = sennctl.presets.all(sennctl.presets.load(presets))
+    if c is .EqNamed(name) && sennctl.presets.find(list, name) is .None {
+        fail sennctl.cli.BadUsage { message: "no preset is called '$name' ('sennctl eq' lists them)" }
+    }
+    let s = sennctl.headset.read()?
+    match c {
+        .Status(style) => return match style {
+            .Text => sennctl.text.status_text(s),
+            .Json => "${sennctl.text.status_json(s)}\n",
+            .Waybar => "${sennctl.line.of_state(s)}\n",
+        },
+        .CycleMode => sennctl.headset.apply(mut s, .SetMode(protocol.next_mode(s.mode)))?,
+        .Mode(mode) => sennctl.headset.apply(mut s, .SetMode(mode))?,
+        .Level(level) => sennctl.headset.apply(mut s, .SetLevel(level))?,
+        .Wind(flip) => sennctl.headset.apply(mut s, .SetWind(flip.of(s.wind)))?,
+        .Set { index, flip } => {
+            let now = (s.on.get_cloned(index) ?? .None) ?? false
+            sennctl.headset.apply(mut s, .SetSwitch { index, on: flip.of(now) })?
+        }
+        .Eq(gains) => apply_curve(mut s, gains)?,
+        .EqNamed(name) => if sennctl.presets.find(list, name) is .Some(i) { apply_curve(mut s, list[i].gains)? },
+        .EqList => return sennctl.text.presets_text(list, s.gains),
+        .EqSave(name) => {
+            sennctl.presets.save(presets, name, s.gains)?
+            return "saved $name: ${sennctl.presets.gains_text(s.gains)}\n"
+        }
+        .EqLearn => return sennctl.learn.run(mut s, presets)?,
+        .Devices => return sennctl.text.devices_text(s),
+        .Join { device, on } => {
+            let .Some(i) = pick_device(s.devices, device) else { fail sennctl.link.Error.NoDevice }
+            let address = s.devices[i].address
+            sennctl.headset.apply(mut s, .SetDevice { address, on })?
+            let done = sennctl.headset.await_device(mut s, address, on)?
+            return "${sennctl.text.devices_text(s)}${if done { "" } else { "\nit has not answered yet: is its Bluetooth on and is it nearby?\n" }}"
+        }
+        .Multipoint(flip) => {
+            sennctl.headset.apply(mut s, .SetMultipoint(flip.of(s.multipoint ?? false)))?
+            return sennctl.text.devices_text(s)
+        }
+        .Tui | .Bar | .Serve | .Help => {}
+    }
+    // The bar shows the change without waiting for its own next reading.
+    sennctl.share.put(shared, s)
+    sennctl.text.status_text(s)
+}
+
+/// Finds a device by its number in the list, its name, or a part of the name only it has.
+pub fn pick_device(devices: [protocol.Device], word: str) -> Option<u64> {
+    let n = std.num.parse_u64(word) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    if n >= 1 && n <= devices.len() { return .Some(n - 1) }
+    let part: Option<u64> = .None
+    let parts: u64 = 0
+    for i in 0..devices.len() {
+        if std.text.eq_ignore_ascii_case(devices[i].name, word) { return .Some(i) }
+        if std.text.lower(devices[i].name).contains(std.text.lower(word)) { part = .Some(i); parts += 1 }
+    }
+    if parts == 1 { part } else { .None }
+}
