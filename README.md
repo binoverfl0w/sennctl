@@ -31,7 +31,7 @@ GitHub builds the release from this source. To check that yours is one of those:
 
 ### From source
 
-This needs [Blood](https://github.com/anomalyco/blood#install) 0.0.19 in `~/.blood/bin` or on the path, and Clang 16
+This needs [Blood](https://github.com/anomalyco/blood#install) 0.0.23 in `~/.blood/bin` or on the path, and Clang 16
 or newer.
 
 ```sh

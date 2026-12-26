@@ -5,6 +5,6 @@ Package {
     src: "."
     caps: []
     batches: [
-        Batch { name: "fuzzy", include: ["pkg/fuzzy/*.blood"], exclude: ["pkg/fuzzy/*_tests.blood"] }
+        Batch { name: "fuzzy", include: ["pkg/fuzzy/*.blood"] }
     ]
 }

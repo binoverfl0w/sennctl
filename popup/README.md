@@ -28,7 +28,7 @@ Download `senn-popup-VERSION-linux-x86_64.tar.gz` from the
 
 ### From source
 
-This takes [Blood](https://github.com/anomalyco/blood#install) 0.0.19 in `~/.blood/bin` or on the path, Clang 19
+This takes [Blood](https://github.com/anomalyco/blood#install) 0.0.23 in `~/.blood/bin` or on the path, Clang 19
 or newer, `curl`, `unzip`, and the development files of Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig.
 On Arch: `clang curl unzip wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig`. On Ubuntu 24.04:
 `.github/install-libraries.sh`.
