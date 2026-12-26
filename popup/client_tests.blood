@@ -38,10 +38,12 @@ priv fn session(program: str, move wanted: Vec<protocol.Change>) -> Vec<protocol
     out
 }
 
-/// The real thing, so that the two programs cannot drift apart unnoticed. `./build.sh` makes it.
+/// The real thing, so that the two programs cannot drift apart unnoticed. `./build.sh` makes it; without it there is
+/// nothing to run, and only the test of `sennctl serve` in its own package looks at this.
 test "the sennctl of this checkout understands every change" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let program = "bin/sennctl"
+        if !(try { let _ = std.sys.Fs.stat(program)?; true } catch { std.sys.IoError { .. } => false }) { return }
         let news = session(program, [
             .SetLevel(40), .SetWind(true), .SetSwitch { index: 8, on: true }, .SetGain { band: 7, gain: 25 },
             .SetDevice { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, on: false }, .SetMode(.Adaptive),

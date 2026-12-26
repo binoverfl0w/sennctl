@@ -20,6 +20,27 @@ test "a session: hello, what is there, what was changed, and the end of the inpu
     }
 }
 
+/// Both ways through the lines that the popup uses, so this holds without a built program too.
+test "every change another program can send is understood and made" {
+    provide { sennctl.fake.Headset, std.sys.Stdio.Capture, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let wanted: Vec<protocol.Change> = [
+            .SetLevel(40), .SetWind(true), .SetSwitch { index: 8, on: true }, .SetGain { band: 7, gain: 25 },
+            .SetDevice { address: protocol.Address { bytes: [2, 0, 0, 0, 0, 1] }, on: false }, .SetMode(.Adaptive),
+        ]
+        for c in wanted { std.sys.Stdio.CaptureControl.feed_text(protocol.order_line(c)) }
+        open("", "", "speaker")
+        let news: Vec<protocol.News> = []
+        for text in std.sys.Stdio.CaptureControl.stdout_text()?.lines() {
+            if protocol.parse_news(std.bytes.of_str(text)) is .Some(n) { news.push(n) }
+        }
+        assert news[0] is .Hello { .. }
+        for n in news { assert !(n is .Trouble { .. }) }
+        let .State { state, done } = news[news.len() - 1].clone() else { assert false; return }
+        assert done == 6 && state.level == 40 && state.wind && state.mode == .Adaptive
+        assert state.on[8] == .Some(true) && state.gains[7] == 25 && state.devices[1].joined == .Away
+    }
+}
+
 test "without a headset it still says hello, and why" {
     provide { std.sys.Stdio.Capture } {
         give_up("none here")

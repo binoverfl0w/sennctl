@@ -102,7 +102,7 @@ The popup's files are in [its README](popup/README.md#files). `pkg/` holds copie
 `pkg/README.md` says why.
 
 Run `blood check`, `./build.sh` and `blood test` after edits. One test runs `bin/sennctl` with simulated headphones, so
-that the two programs cannot drift apart unnoticed.
+that the two programs cannot drift apart unnoticed; it checks nothing until that program is built.
 
 ## Safety
 
